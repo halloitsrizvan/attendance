@@ -294,6 +294,7 @@
   .lp-foot-grid { grid-template-columns: 1fr; }
   .lp-brand-text span { display: none; }
   .lp-btn { padding: 13px 18px; font-size: 14px; }
+  .lp-hero { --fw: 900px; }
   .lp-kicker { letter-spacing: .16em; font-size: 11px; line-height: 1.6; max-width: 300px; }
   .lp-hero-copy { margin-top: 110px; }
   .lp .lp-hero h1.lp-title { font-size: clamp(48px, 15vw, 64px); }
