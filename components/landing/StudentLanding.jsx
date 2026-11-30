@@ -17,7 +17,7 @@ import {
 } from './art/Icons';
 
 const FEATURES = [
-  { href: '/students-portal/dashboard', title: 'Dashboard', text: 'Your attendance rate, leaves, minus points and Zehnuth points at a glance.', Art: DashboardArt, tone: '#2f9e7a' },
+  { href: '/students-portal', title: 'Dashboard', text: 'Your attendance rate, leaves, minus points and Zehnuth points at a glance.', Art: DashboardArt, tone: '#2f9e7a' },
   { href: '/students-portal/attendance', title: 'Attendance', text: 'Check every period you were marked present or absent, day by day.', Art: AttendanceArt, tone: '#d99a00' },
   { href: '/students-portal/leave', title: 'Leave', text: 'Follow your leave requests, return times and pending recoveries.', Art: LeaveArt, tone: '#e5532a' },
   { href: '/students-portal/daily-viva', title: 'Daily Viva', text: 'See your daily viva records and how you are progressing.', Art: VivaArt, tone: '#2b7de9' },
@@ -128,11 +128,11 @@ export default function StudentLanding() {
 
   // Logged-out visitors only get Home + Login; portal pages appear after login.
   const navItems = useMemo(() => loggedIn ? [
-    { href: '/students-portal', label: 'Home' },
+    { href: '/std-welcome', label: 'Home' },
     ...features.map(f => ({ href: f.href, label: f.title })),
     ...(roles.includes('studentadmin') ? [{ href: '/students-portal/controls', label: 'Controls' }] : []),
   ] : [
-    { href: '/students-portal', label: 'Home' },
+    { href: '/std-welcome', label: 'Home' },
     { href: '/students-login', label: 'Login' },
   ], [loggedIn, features, roles]);
 
@@ -171,7 +171,7 @@ export default function StudentLanding() {
             <BrushUnderline />
             <div className="lp-cta">
               {loggedIn ? (
-                <Link className="lp-btn lp-btn-primary" href="/students-portal/dashboard">
+                <Link className="lp-btn lp-btn-primary" href="/students-portal">
                   Open my dashboard <ArrowCircleSmall />
                 </Link>
               ) : (

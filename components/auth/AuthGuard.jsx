@@ -25,7 +25,7 @@ export default function AuthGuard({ children, roles = EMPTY_ROLES }) {
     useEffect(() => {
         const checkAuth = () => {
             // NEW: Ignore student-related paths
-            if (pathname.startsWith('/students-')) {
+            if (pathname.startsWith('/students-') || pathname === '/std-welcome') {
                 setIsAuthorized(true);
                 return;
             }

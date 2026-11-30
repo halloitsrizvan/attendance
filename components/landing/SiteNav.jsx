@@ -46,7 +46,7 @@ export default function SiteNav({ items, loggedIn, onLogout }) {
   return (
     <>
       <header className={`lp-nav${scrolled ? ' scrolled' : ''}`}>
-        <Link href="/students-portal" className="lp-brand" aria-label="Darul Irfan Student Portal home">
+        <Link href="/std-welcome" className="lp-brand" aria-label="Darul Irfan Student Portal home">
           <BrandMark />
           <span className="lp-brand-text">
             <strong className="lp-display">DARUL IRFAN</strong>

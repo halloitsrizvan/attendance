@@ -5,7 +5,6 @@ import { useNavigationRouter as useRouter } from '@/components/navigation/Naviga
 import axios from 'axios';
 import { Hash, Lock, ArrowRight, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { API_PORT } from '@/Constants';
-import Link from 'next/link';
 import '@/components/landing/landing.css';
 import { fontVars } from '@/components/landing/fonts';
 import SkyScene from '@/components/landing/art/SkyScene';
@@ -50,14 +49,13 @@ function StudentLogin() {
     return (
         <div className={`lp ${fontVars}`}>
             <header className="lp-nav">
-                <Link href="/students-portal" className="lp-brand" aria-label="Darul Irfan Student Portal home">
+                <div className="lp-brand">
                     <BrandMark />
                     <span className="lp-brand-text">
                         <strong className="lp-display">DARUL IRFAN</strong>
                         <span className="lp-brush">Student Portal</span>
                     </span>
-                </Link>
-                <Link href="/students-portal" className="lp-btn lp-btn-ghost lp-login-back">Home</Link>
+                </div>
             </header>
 
             <main className="lp-hero lp-login" aria-labelledby="lp-login-title">

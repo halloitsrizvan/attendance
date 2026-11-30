@@ -4,22 +4,15 @@ import Sidebar from '@/components/StudentPortal/Sidebar';
 import Topbar from '@/components/StudentPortal/Topbar';
 import SlidingDock from '@/components/navigation/SlidingDock';
 import { usePathname } from 'next/navigation';
-import { Home, LayoutDashboard, CalendarCheck, CalendarDays, Star } from 'lucide-react';
+import { Home, CalendarCheck, CalendarDays, Star } from 'lucide-react';
 import { usesCollegeTheme } from '@/lib/uiTheme.mjs';
-
-const LANDING_PATH = '/students-portal';
 
 export default function StudentPortalLayout({ children }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-    const pathname = usePathname() || LANDING_PATH;
-
-    // The landing page is a full-bleed illustrated page with its own navbar.
-    if (pathname === LANDING_PATH) return children;
-
+    const pathname = usePathname() || '/students-portal';
     const themed = usesCollegeTheme(pathname);
     const dockItems = [
-        { href: LANDING_PATH, icon: Home, label: 'Home' },
-        { href: '/students-portal/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+        { href: '/students-portal', icon: Home, label: 'Dashboard' },
         { href: '/students-portal/attendance', icon: CalendarCheck, label: 'Attendance' },
         { href: '/students-portal/leave', icon: CalendarDays, label: 'Leave' },
         { href: '/students-portal/zehnuth', icon: Star, label: 'Zehnuth' },
@@ -28,11 +21,11 @@ export default function StudentPortalLayout({ children }) {
     return (
         <div className="flex min-h-screen bg-slate-50 relative">
             <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
-
+            
             {/* Backdrop overlay for mobile */}
             {isSidebarOpen && (
-                <div
-                    className="fixed inset-0 bg-slate-900/50 z-40 md:hidden animate-in fade-in duration-200"
+                <div 
+                    className="fixed inset-0 bg-slate-900/50 z-40 md:hidden animate-in fade-in duration-200" 
                     onClick={() => setIsSidebarOpen(false)}
                 />
             )}
@@ -43,7 +36,7 @@ export default function StudentPortalLayout({ children }) {
                     {children}
                 </main>
             </div>
-            {themed && <SlidingDock mobileOnly label="Student quick navigation" items={dockItems} activeIndex={dockItems.findIndex(item => item.href === LANDING_PATH ? pathname === item.href : pathname.startsWith(item.href))} />}
+            {themed && <SlidingDock mobileOnly label="Student quick navigation" items={dockItems} activeIndex={dockItems.findIndex(item => item.href === '/students-portal' ? pathname === item.href : pathname.startsWith(item.href))} />}
         </div>
     );
 }
