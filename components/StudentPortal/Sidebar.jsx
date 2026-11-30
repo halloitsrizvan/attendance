@@ -3,7 +3,7 @@ import React from 'react';
 import Link from '@/components/navigation/NavigationLink';
 import { usePathname } from 'next/navigation';
 import { useNavigationRouter as useRouter } from '@/components/navigation/NavigationProvider';
-import { LogOut, CalendarCheck, CalendarDays, Award, Star, Trophy, LayoutDashboard, User, BookOpen, Sliders } from 'lucide-react';
+import { LogOut, CalendarCheck, CalendarDays, Award, Star, Trophy, LayoutDashboard, Home, User, BookOpen, Sliders } from 'lucide-react';
 import axios from 'axios';
 import { API_PORT } from '@/Constants';
 
@@ -55,7 +55,8 @@ export default function Sidebar({ isOpen, onClose }) {
     }, []);
 
     const navItems = [
-        { name: 'Dashboard', path: '/students-portal', icon: LayoutDashboard },
+        { name: 'Home', path: '/students-portal', icon: Home },
+        { name: 'Dashboard', path: '/students-portal/dashboard', icon: LayoutDashboard },
         { name: 'Attendance', path: '/students-portal/attendance', icon: CalendarCheck },
         { name: 'Leave', path: '/students-portal/leave', icon: CalendarDays },
         { name: 'Daily Viva', path: '/students-portal/daily-viva', icon: Award },
