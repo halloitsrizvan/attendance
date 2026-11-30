@@ -319,9 +319,28 @@ export default function AdminAchievements() {
       return;
     }
 
-    const approved = pointsData.filter(p => p.status === 'approved');
+    const startPeriodDate = startDateInput ? new Date(startDateInput) : new Date(Date.now() - 30 * 86400000);
+    startPeriodDate.setHours(0, 0, 0, 0);
+    const endPeriodDate = endDateInput ? new Date(endDateInput) : new Date();
+    endPeriodDate.setHours(23, 59, 59, 999);
+    const formattedStartStr = startPeriodDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const formattedEndStr = endPeriodDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+    const inWindow = p => {
+      if (p.status !== 'approved' || !p.createdAt) return false;
+      const d = new Date(p.createdAt);
+      return d >= startPeriodDate && d <= endPeriodDate;
+    };
+    let sourcePoints = pointsData;
+    try {
+      const allRes = await axios.get('/api/zehnuth/points?status=approved');
+      if (Array.isArray(allRes.data)) sourcePoints = allRes.data;
+    } catch (err) {
+      console.error("Failed to fetch all approved points, using local data", err);
+    }
+    const approved = sourcePoints.filter(inWindow);
     if (approved.length === 0) {
-      alert("No approved data available to generate report.");
+      alert("No approved data in the selected date range.");
       return;
     }
 
@@ -418,247 +437,304 @@ export default function AdminAchievements() {
         });
       };
 
-      // --- PAGE 1: Class Participation ---
-      drawPageHeader("ZEHNUTH Analytical Report", `Comprehensive Analysis | ${new Date().toLocaleDateString()}`);
-
-      const classStats = {};
-      let totalSubmissions = 0;
-      approved.forEach(item => {
-        const cls = item.studentId?.CLASS || 'Unknown';
-        if (!classStats[cls]) classStats[cls] = { count: 0, points: 0 };
-        classStats[cls].count += 1;
-        classStats[cls].points += (item.points || 0);
-        totalSubmissions++;
-      });
-
-      const classData = Object.keys(classStats).map(cls => ({
-        label: `Class ${cls}`,
-        value: Number(((classStats[cls].count / totalSubmissions) * 100).toFixed(1)),
-        suffix: '%'
-      })).sort((a, b) => b.value - a.value).slice(0, 8);
-
-      drawBarChart(doc, "Class Participation", classData, 14, 45, 150, 60, [14, 165, 233]);
-
-      const classTableData = Object.keys(classStats)
-        .sort((a, b) => classStats[b].points - classStats[a].points)
-        .map(cls => [
-          `Class ${cls}`,
-          classStats[cls].count,
-          `${((classStats[cls].count / totalSubmissions) * 100).toFixed(1)}%`,
-          classStats[cls].points
-        ]);
-
-      doc.setFontSize(14);
-      doc.setTextColor(textColor[0], textColor[1], textColor[2]);
-      doc.setFont("helvetica", "bold");
-      doc.text("Class Performance Overview", 14, 135);
-
-      autoTable(doc, {
-        startY: 140,
-        head: [['Class', 'Total Submissions', 'Participation %', 'Total Points Earned']],
-        body: classTableData,
-        theme: 'grid',
-        headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: secondaryColor },
-        styles: { fontSize: 9, cellPadding: 4 }
-      });
-
-      // --- PAGE 2: Category & Sub-Category ---
-      doc.addPage();
-      drawPageHeader("Activity Categories Analysis", "Distribution across domains");
-
+      // ---------- Shared helpers ----------
+      const nameOf = (s) => s?.["SHORT NAME"] || s?.["FULL NAME"] || 'Unknown';
+      const firstName = (s) => s?.["SHORT NAME"]?.split(' ')[0] || s?.["FULL NAME"]?.split(' ')[0] || 'Unknown';
+      const sectionTitle = (text, y) => {
+        doc.setFontSize(13);
+        doc.setTextColor(textColor[0], textColor[1], textColor[2]);
+        doc.setFont("helvetica", "bold");
+        doc.text(text, 14, y);
+      };
+      const drawTable = (head, body, startY) => {
+        autoTable(doc, {
+          startY,
+          head: [head],
+          body,
+          theme: 'grid',
+          headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
+          alternateRowStyles: { fillColor: secondaryColor },
+          styles: { fontSize: 9, cellPadding: 3 }
+        });
+        return doc.lastAutoTable.finalY;
+      };
+      const nextY = (y, need = 40) => {
+        if (y + need > 280) {
+          doc.addPage();
+          return 20;
+        }
+        return y;
+      };
       const getCategory = (activity) => {
         if (['Awards', 'Publications', 'Innovations', 'Courses'].includes(activity)) return 'Achievements';
         if (['Essay', 'Poem', 'Story', 'Full paper', 'Abstract'].includes(activity)) return 'Writings';
         if (['Paper presentation (State)', 'Paper presentation (National)', 'Paper presentation (International)', 'Keynote address', 'Khutba', 'Other presentations (Out)', 'Speech', 'Other presentations (In)'].includes(activity)) return 'Presentations';
         return 'Competitions';
       };
+      const sIdOf = (item) => item.studentId?._id || item.studentId;
 
-      const categoryCounts = {};
-      const subCategoryCounts = {};
+      // ---------- Aggregations ----------
+      const totalPoints = approved.reduce((sum, i) => sum + (i.points || 0), 0);
+      const activeStudentIds = new Set(approved.map(sIdOf).filter(Boolean));
+
+      const classStats = {};
+      const studentStats = {};
+      const categoryStats = {};
+      const activityStats = {};
+      const mentorStats = {};
 
       approved.forEach(item => {
+        const pts = item.points || 0;
+        const sId = sIdOf(item);
+        const cls = item.studentId?.CLASS || 'Unknown';
         const act = item.activity || 'Unknown';
         const cat = getCategory(act);
-        categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
-        subCategoryCounts[act] = (subCategoryCounts[act] || 0) + 1;
-      });
 
-      const catData = Object.keys(categoryCounts).map(cat => ({
-        label: cat,
-        value: categoryCounts[cat]
-      })).sort((a, b) => b.value - a.value);
-
-      drawBarChart(doc, "Top Broad Categories", catData, 14, 45, 150, 60, [16, 185, 129]);
-
-      const subCatData = Object.keys(subCategoryCounts).map(sub => ({
-        label: sub,
-        value: subCategoryCounts[sub]
-      })).sort((a, b) => b.value - a.value).slice(0, 6);
-
-      drawBarChart(doc, "Top Sub-Categories (Activities)", subCatData, 14, 145, 150, 60, [245, 158, 11]);
-
-      // --- PAGE 3: All-Time Top Students ---
-      doc.addPage();
-      drawPageHeader("Top Performing Students (All-Time)", "Leaderboard & Overall Rankings");
-
-      let fullLeaderboard = [];
-      try {
-        const lbRes = await axios.get('/api/zehnuth/points?leaderboard=true');
-        fullLeaderboard = lbRes.data;
-      } catch (err) {
-        console.error("Failed to fetch full leaderboard for PDF", err);
-        const studentPoints = {};
-        const studentDetails = {};
-        approved.forEach(item => {
-          const sId = item.studentId?._id;
-          if (!sId) return;
-          studentPoints[sId] = (studentPoints[sId] || 0) + (item.points || 0);
-          if (!studentDetails[sId]) {
-            studentDetails[sId] = item.studentId;
-          }
-        });
-        fullLeaderboard = Object.keys(studentPoints).map(sId => ({
-          student: studentDetails[sId],
-          totalPoints: studentPoints[sId]
-        })).sort((a, b) => b.totalPoints - a.totalPoints);
-      }
-
-      const top5ForChart = fullLeaderboard.slice(0, 5).map(s => ({
-        label: s.student["SHORT NAME"]?.split(' ')[0] || s.student["FULL NAME"]?.split(' ')[0] || 'Unknown',
-        value: s.totalPoints
-      }));
-
-      if (top5ForChart.length > 0) {
-        drawBarChart(doc, "Top 5 Students by Total Points", top5ForChart, 14, 45, 150, 60, [236, 72, 153]);
-      }
-
-      doc.setFontSize(14);
-      doc.setTextColor(textColor[0], textColor[1], textColor[2]);
-      doc.setFont("helvetica", "bold");
-      doc.text("All-Time Top 20 Leaderboard", 14, 135);
-
-      const tableData = fullLeaderboard.slice(0, 20).map((item, index) => [
-        index + 1,
-        item.student["SHORT NAME"] || item.student["FULL NAME"] || 'Unknown',
-        item.student.ADNO || '-',
-        item.student.CLASS || '-',
-        getLeague(item.totalPoints).name,
-        item.totalPoints
-      ]);
-
-      autoTable(doc, {
-        startY: 140,
-        head: [['Rank', 'Student Name', 'ADNO', 'Class', 'League', 'Total Points']],
-        body: tableData,
-        theme: 'grid',
-        headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: secondaryColor },
-        styles: { fontSize: 9, cellPadding: 4 }
-      });
-
-      // --- PAGE 4: Latest Zehnuth Top 10 Toppers (From selected date to Today) ---
-      doc.addPage();
-      const startPeriodDate = startDateInput ? new Date(startDateInput) : new Date(Date.now() - 30 * 86400000);
-      startPeriodDate.setHours(0, 0, 0, 0);
-      const endPeriodDate = endDateInput ? new Date(endDateInput) : new Date();
-      endPeriodDate.setHours(23, 59, 59, 999);
-
-      const formattedStartStr = startPeriodDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      const formattedEndStr = endPeriodDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
-      drawPageHeader("Latest Zehnuth Top 10 Toppers", `Period: ${formattedStartStr} - ${formattedEndStr}`);
-
-      // Fetch all approved points to calculate period toppers accurately across all categories
-      let periodPointsList = [];
-      try {
-        const allPointsRes = await axios.get('/api/zehnuth/points?status=approved');
-        const allApproved = Array.isArray(allPointsRes.data) ? allPointsRes.data : [];
-        periodPointsList = allApproved.filter(p => {
-          if (!p.createdAt) return false;
-          const pDate = new Date(p.createdAt);
-          return pDate >= startPeriodDate && pDate <= endPeriodDate;
-        });
-      } catch (err) {
-        console.error("Failed to fetch all approved points for period, falling back to local data", err);
-        periodPointsList = approved.filter(p => {
-          if (!p.createdAt) return false;
-          const pDate = new Date(p.createdAt);
-          return pDate >= startPeriodDate && pDate <= endPeriodDate;
-        });
-      }
-
-      // Group period points by student
-      const periodStudentMap = {};
-      periodPointsList.forEach(item => {
-        const student = item.studentId;
-        const sId = student?._id || student;
-        if (!sId) return;
-
-        if (!periodStudentMap[sId]) {
-          periodStudentMap[sId] = {
-            student: typeof student === 'object' ? student : null,
-            periodPoints: 0,
-            periodCount: 0
-          };
+        if (!classStats[cls]) classStats[cls] = { count: 0, points: 0, students: {} };
+        classStats[cls].count += 1;
+        classStats[cls].points += pts;
+        if (sId) {
+          classStats[cls].students[sId] = classStats[cls].students[sId] || { student: item.studentId, points: 0 };
+          classStats[cls].students[sId].points += pts;
         }
-        periodStudentMap[sId].periodPoints += (item.points || 0);
-        periodStudentMap[sId].periodCount += 1;
-        if (!periodStudentMap[sId].student && typeof student === 'object') {
-          periodStudentMap[sId].student = student;
+
+        if (sId) {
+          if (!studentStats[sId]) studentStats[sId] = { student: typeof item.studentId === 'object' ? item.studentId : {}, points: 0, count: 0 };
+          studentStats[sId].points += pts;
+          studentStats[sId].count += 1;
+        }
+
+        if (!categoryStats[cat]) categoryStats[cat] = { count: 0, points: 0, students: {} };
+        categoryStats[cat].count += 1;
+        categoryStats[cat].points += pts;
+        if (sId) {
+          categoryStats[cat].students[sId] = categoryStats[cat].students[sId] || { student: item.studentId, points: 0, count: 0 };
+          categoryStats[cat].students[sId].points += pts;
+          categoryStats[cat].students[sId].count += 1;
+        }
+
+        if (!activityStats[act]) activityStats[act] = { count: 0, points: 0, students: {} };
+        activityStats[act].count += 1;
+        activityStats[act].points += pts;
+        if (sId) {
+          activityStats[act].students[sId] = activityStats[act].students[sId] || { student: item.studentId, points: 0 };
+          activityStats[act].students[sId].points += pts;
+        }
+
+        const mentor = studentBalances[sId]?.mentorName;
+        if (mentor) {
+          if (!mentorStats[mentor]) mentorStats[mentor] = { points: 0, students: new Set() };
+          mentorStats[mentor].points += pts;
+          mentorStats[mentor].students.add(sId);
         }
       });
 
-      const periodLeaderboard = Object.keys(periodStudentMap)
-        .map(sId => ({
-          sId,
-          student: periodStudentMap[sId].student || {},
-          periodPoints: periodStudentMap[sId].periodPoints,
-          periodCount: periodStudentMap[sId].periodCount,
-          allTimePoints: studentBalances[sId]?.totalPoints || periodStudentMap[sId].periodPoints
-        }))
-        .sort((a, b) => b.periodPoints - a.periodPoints);
+      const topOf = (obj) => Object.values(obj).sort((a, b) => b.points - a.points)[0];
+      const topClassName = Object.keys(classStats).sort((a, b) => classStats[b].points - classStats[a].points)[0];
+      const topStudent = Object.values(studentStats).sort((a, b) => b.points - a.points)[0];
+      const topCategoryName = Object.keys(categoryStats).sort((a, b) => categoryStats[b].points - categoryStats[a].points)[0];
+      const totalSubmissions = approved.length;
 
-      const top10Period = periodLeaderboard.slice(0, 10);
+      // Previous window of equal length
+      const spanMs = endPeriodDate.getTime() - startPeriodDate.getTime();
+      const prevEnd = new Date(startPeriodDate.getTime() - 1);
+      const prevStart = new Date(prevEnd.getTime() - spanMs);
+      const prevItems = sourcePoints.filter(p => {
+        if (p.status !== 'approved' || !p.createdAt) return false;
+        const d = new Date(p.createdAt);
+        return d >= prevStart && d <= prevEnd;
+      });
+      const prevPoints = prevItems.reduce((sum, i) => sum + (i.points || 0), 0);
+      const prevActive = new Set(prevItems.map(sIdOf).filter(Boolean)).size;
+      const pctChange = (cur, prev) => prev === 0 ? (cur === 0 ? '0%' : 'New') : `${cur >= prev ? '+' : ''}${(((cur - prev) / prev) * 100).toFixed(1)}%`;
 
-      const top5PeriodForChart = top10Period.slice(0, 5).map(s => ({
-        label: s.student["SHORT NAME"]?.split(' ')[0] || s.student["FULL NAME"]?.split(' ')[0] || 'Unknown',
-        value: s.periodPoints,
-        suffix: ' pts'
+      // ---------- PAGE 1: Summary ----------
+      drawPageHeader("ZEHNUTH Analytical Report", `Period: ${formattedStartStr} - ${formattedEndStr}`);
+
+      const trackedStudents = Object.keys(studentBalances).length;
+      const tiles = [
+        { label: 'Total Points', value: totalPoints.toLocaleString() },
+        { label: 'Records', value: String(totalSubmissions) },
+        { label: 'Active Students', value: String(activeStudentIds.size) },
+        { label: 'Participation', value: trackedStudents > 0 ? `${((activeStudentIds.size / trackedStudents) * 100).toFixed(1)}%` : '-' }
+      ];
+      tiles.forEach((t, i) => {
+        const x = 14 + i * 47.5;
+        doc.setFillColor(secondaryColor[0], secondaryColor[1], secondaryColor[2]);
+        doc.roundedRect(x, 40, 43.5, 24, 3, 3, 'F');
+        doc.setFontSize(8);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(lightText[0], lightText[1], lightText[2]);
+        doc.text(t.label.toUpperCase(), x + 4, 48);
+        doc.setFontSize(16);
+        doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+        doc.text(t.value, x + 4, 59);
+      });
+
+      const highlights = [
+        ['Top Class', topClassName ? `Class ${topClassName} (${classStats[topClassName].points} pts)` : '-'],
+        ['Top Student', topStudent ? `${nameOf(topStudent.student)} (${topStudent.points} pts)` : '-'],
+        ['Top Category', topCategoryName ? `${topCategoryName} (${categoryStats[topCategoryName].points} pts)` : '-']
+      ];
+      highlights.forEach(([k, v], i) => {
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(textColor[0], textColor[1], textColor[2]);
+        doc.text(`${k}:`, 14, 75 + i * 7);
+        doc.setFont("helvetica", "normal");
+        doc.text(v, 46, 75 + i * 7);
+      });
+
+      sectionTitle("Comparison with Previous Period", 102);
+      const prevLabel = `${prevStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${prevEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+      drawTable(
+        ['Metric', 'This Period', `Previous (${prevLabel})`, 'Change'],
+        [
+          ['Total Points', totalPoints, prevPoints, pctChange(totalPoints, prevPoints)],
+          ['Records', totalSubmissions, prevItems.length, pctChange(totalSubmissions, prevItems.length)],
+          ['Active Students', activeStudentIds.size, prevActive, pctChange(activeStudentIds.size, prevActive)]
+        ],
+        106
+      );
+
+      // Trend: daily (<=14d), weekly (<=100d), monthly otherwise
+      const spanDays = Math.ceil(spanMs / 86400000) + 1;
+      const bucketKey = (d) => {
+        if (spanDays <= 14) return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        if (spanDays <= 100) {
+          const idx = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - startPeriodDate.getTime()) / (7 * 86400000));
+          return startPeriodDate.getTime() + idx * 7 * 86400000;
+        }
+        return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+      };
+      const trendMap = {};
+      approved.forEach(item => {
+        const k = bucketKey(new Date(item.createdAt));
+        trendMap[k] = (trendMap[k] || 0) + (item.points || 0);
+      });
+      const trendData = Object.keys(trendMap).map(Number).sort((a, b) => a - b).slice(-14).map(k => ({
+        label: new Date(k).toLocaleDateString('en-US', spanDays > 100 ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' }),
+        value: trendMap[k]
       }));
+      const trendTitle = spanDays <= 14 ? "Points Trend (Daily)" : spanDays <= 100 ? "Points Trend (Weekly)" : "Points Trend (Monthly)";
+      drawBarChart(doc, trendTitle, trendData, 14, 160, 150, 60, [14, 165, 233]);
+
+      // ---------- PAGE 2: Class Participation ----------
+      doc.addPage();
+      drawPageHeader("Class Participation", `Period: ${formattedStartStr} - ${formattedEndStr}`);
+
+      const classData = Object.keys(classStats).map(cls => ({
+        label: `Class ${cls}`,
+        value: Number(((classStats[cls].count / totalSubmissions) * 100).toFixed(1)),
+        suffix: '%'
+      })).sort((a, b) => b.value - a.value).slice(0, 8);
+      drawBarChart(doc, "Class Participation", classData, 14, 45, 150, 60, [14, 165, 233]);
+
+      sectionTitle("Class Performance Overview", 135);
+      const classTableData = Object.keys(classStats)
+        .sort((a, b) => classStats[b].points - classStats[a].points)
+        .map(cls => {
+          const top = topOf(classStats[cls].students);
+          return [
+            `Class ${cls}`,
+            classStats[cls].count,
+            `${((classStats[cls].count / totalSubmissions) * 100).toFixed(1)}%`,
+            classStats[cls].points,
+            top ? nameOf(top.student) : '-',
+            top ? top.points : '-'
+          ];
+        });
+      drawTable(['Class', 'Submissions', 'Share %', 'Points', 'Top Student', 'Top Pts'], classTableData, 140);
+
+      // ---------- PAGE 3: Categories ----------
+      doc.addPage();
+      drawPageHeader("Activity Categories Analysis", "Distribution across domains");
+
+      const catCountData = Object.keys(categoryStats).map(cat => ({ label: cat, value: categoryStats[cat].count })).sort((a, b) => b.value - a.value);
+      const catPointsData = Object.keys(categoryStats).map(cat => ({ label: cat, value: categoryStats[cat].points })).sort((a, b) => b.value - a.value);
+      const subCatData = Object.keys(activityStats).map(sub => ({ label: sub, value: activityStats[sub].count })).sort((a, b) => b.value - a.value).slice(0, 6);
+
+      drawBarChart(doc, "Records by Category", catCountData, 14, 45, 150, 55, [16, 185, 129]);
+      drawBarChart(doc, "Points by Category", catPointsData, 14, 122, 150, 55, [99, 102, 241]);
+      drawBarChart(doc, "Top Sub-Categories (Activities)", subCatData, 14, 199, 150, 55, [245, 158, 11]);
+
+      // ---------- PAGE 4: Top students per category / activity ----------
+      doc.addPage();
+      drawPageHeader("Top Students by Category", `Period: ${formattedStartStr} - ${formattedEndStr}`);
+
+      const catRows = [];
+      Object.keys(categoryStats).sort((a, b) => categoryStats[b].points - categoryStats[a].points).forEach(cat => {
+        Object.values(categoryStats[cat].students)
+          .sort((a, b) => b.points - a.points)
+          .slice(0, 3)
+          .forEach((s, i) => {
+            catRows.push([i === 0 ? cat : '', i + 1, nameOf(s.student), s.student?.CLASS || '-', s.count, s.points]);
+          });
+      });
+      let y = drawTable(['Category', 'Rank', 'Student', 'Class', 'Records', 'Points'], catRows, 40);
+
+      y = nextY(y + 12, 50);
+      sectionTitle("Top Student per Activity (Top 5 Most Recorded)", y);
+      const actRows = Object.keys(activityStats)
+        .sort((a, b) => activityStats[b].count - activityStats[a].count)
+        .slice(0, 5)
+        .map(act => {
+          const top = topOf(activityStats[act].students);
+          return [act, activityStats[act].count, top ? nameOf(top.student) : '-', top?.student?.CLASS || '-', top ? top.points : '-'];
+        });
+      drawTable(['Activity', 'Records', 'Top Student', 'Class', 'Points'], actRows, y + 4);
+
+      // ---------- PAGE 5: Top students, new achievers, mentors ----------
+      doc.addPage();
+      drawPageHeader("Top Performing Students", `Period: ${formattedStartStr} - ${formattedEndStr}`);
+
+      const periodLeaderboard = Object.values(studentStats).sort((a, b) => b.points - a.points);
+      const top5PeriodForChart = periodLeaderboard.slice(0, 5).map(s => ({ label: firstName(s.student), value: s.points, suffix: ' pts' }));
 
       if (top5PeriodForChart.length > 0 && top5PeriodForChart[0].value > 0) {
-        drawBarChart(doc, "Top 5 Earners in Selected Period", top5PeriodForChart, 14, 45, 150, 60, [79, 70, 229]);
+        drawBarChart(doc, "Top 5 Earners in Selected Period", top5PeriodForChart, 14, 45, 150, 60, [236, 72, 153]);
       } else {
         doc.setFontSize(11);
         doc.setTextColor(lightText[0], lightText[1], lightText[2]);
         doc.text("No points recorded for students in this selected date period.", 14, 55);
       }
 
-      doc.setFontSize(14);
-      doc.setTextColor(textColor[0], textColor[1], textColor[2]);
-      doc.setFont("helvetica", "bold");
-      doc.text(`Top 10 Toppers (${formattedStartStr} - Today)`, 14, 135);
+      sectionTitle("Top 20 Students (Selected Period)", 135);
+      y = drawTable(
+        ['Rank', 'Student Name', 'ADNO', 'Class', 'Records', 'Period Points'],
+        periodLeaderboard.slice(0, 20).map((s, i) => [i + 1, nameOf(s.student), s.student.ADNO || '-', s.student.CLASS || '-', s.count, `${s.points} PTS`]),
+        140
+      );
 
-      const periodTableData = top10Period.map((item, index) => [
-        index + 1,
-        item.student["SHORT NAME"] || item.student["FULL NAME"] || 'Unknown',
-        item.student.ADNO || '-',
-        item.student.CLASS || '-',
-        `+${item.periodPoints} PTS`,
-        `${item.allTimePoints} PTS`,
-        getLeague(item.allTimePoints).name
-      ]);
-
-      autoTable(doc, {
-        startY: 140,
-        head: [['Rank', 'Student Name', 'ADNO', 'Class', 'Period Points', 'All-Time Total', 'League']],
-        body: periodTableData.length > 0 ? periodTableData : [['-', 'No submissions in this date range', '-', '-', '0', '0', '-']],
-        theme: 'grid',
-        headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: secondaryColor },
-        styles: { fontSize: 9, cellPadding: 4 }
+      // New achievers: no approved record before window start
+      const priorIds = new Set();
+      sourcePoints.forEach(p => {
+        if (p.status === 'approved' && p.createdAt && new Date(p.createdAt) < startPeriodDate) {
+          const id = sIdOf(p);
+          if (id) priorIds.add(id);
+        }
       });
+      const newAchievers = Object.keys(studentStats).filter(id => !priorIds.has(id)).map(id => studentStats[id]).sort((a, b) => b.points - a.points);
+      y = nextY(y + 12, 50);
+      sectionTitle(`New Achievers (${newAchievers.length} first-time scorers)`, y);
+      y = drawTable(
+        ['#', 'Student Name', 'ADNO', 'Class', 'Points'],
+        newAchievers.length > 0
+          ? newAchievers.slice(0, 10).map((s, i) => [i + 1, nameOf(s.student), s.student.ADNO || '-', s.student.CLASS || '-', s.points])
+          : [['-', 'No first-time scorers in this period', '-', '-', '-']],
+        y + 4
+      );
+
+      // Mentor view
+      const mentorRows = Object.keys(mentorStats)
+        .sort((a, b) => mentorStats[b].points - mentorStats[a].points)
+        .slice(0, 5)
+        .map((m, i) => [i + 1, m, mentorStats[m].students.size, mentorStats[m].points]);
+      if (mentorRows.length > 0) {
+        y = nextY(y + 12, 50);
+        sectionTitle("Top Mentors (by mentee points)", y);
+        drawTable(['#', 'Mentor', 'Active Mentees', 'Points'], mentorRows, y + 4);
+      }
 
       doc.save(`Zehnuth_Analysis_Report_${startDateInput || 'Period'}_to_${endDateInput || new Date().toISOString().split('T')[0]}.pdf`);
       setIsPdfModalOpen(false);
@@ -745,18 +821,18 @@ export default function AdminAchievements() {
           <div className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-100 shadow-sm relative overflow-hidden group">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Approved Points</p>
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Points</p>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-800 mt-1 flex items-center gap-1.5">
-                  <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
+                
                   {metrics.totalApprovedPoints.toLocaleString()}
                 </h3>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl text-amber-600 flex items-center justify-center shrink-0">
                 <Sparkles size={20} />
               </div>
             </div>
             <div className="mt-2 text-[10px] font-bold text-slate-400 flex items-center gap-1">
-              <Layers size={11} /> {metrics.totalRecords} achievements logged
+               {metrics.totalRecords} achievements logged
             </div>
           </div>
 
@@ -765,16 +841,15 @@ export default function AdminAchievements() {
               <div>
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Active Students</p>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-800 mt-1 flex items-center gap-1.5">
-                  <User className="w-5 h-5 text-indigo-600" />
                   {metrics.uniqueStudents}
                 </h3>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl text-indigo-600 flex items-center justify-center shrink-0">
                 <TrendingUp size={20} />
               </div>
             </div>
             <div className="mt-2 text-[10px] font-bold text-slate-400 flex items-center gap-1">
-              <Wallet size={11} /> {Object.keys(studentBalances).length} balances tracked
+               {Object.keys(studentBalances).length} balances tracked
             </div>
           </div>
 
@@ -783,11 +858,10 @@ export default function AdminAchievements() {
               <div>
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Competitions</p>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-800 mt-1 flex items-center gap-1.5">
-                  <Medal className="w-5 h-5 text-rose-500" />
                   {metrics.totalCompetitions}
                 </h3>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl text-rose-600 flex items-center justify-center shrink-0">
                 <Award size={20} />
               </div>
             </div>
@@ -801,11 +875,10 @@ export default function AdminAchievements() {
               <div>
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Writings & Articles</p>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-800 mt-1 flex items-center gap-1.5">
-                  <BookOpen className="w-5 h-5 text-emerald-600" />
                   {metrics.totalWritings}
                 </h3>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl text-emerald-600 flex items-center justify-center shrink-0">
                 <Trophy size={20} />
               </div>
             </div>
@@ -947,17 +1020,12 @@ export default function AdminAchievements() {
                       <th className="py-4 px-6">Class</th>
                       <th className="py-4 px-6">Activity</th>
                       <th className="py-4 px-6">Points Added</th>
-                      <th className="py-4 px-6">Total Balance</th>
                       <th className="py-4 px-6">Proof</th>
                       <th className="py-4 px-6">Remarks</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-700">
                     {displayedData.map((item) => {
-                      const studentId = item.studentId?._id;
-                      const balanceInfo = getStudentBalanceInfo(studentId);
-                      const league = balanceInfo.league;
-
                       return (
                         <tr key={item._id} className="hover:bg-slate-50/60 transition-colors group">
                           <td className="py-4 px-6 text-slate-400 whitespace-nowrap">
@@ -989,24 +1057,6 @@ export default function AdminAchievements() {
                               <Star size={13} fill="currentColor" />
                               <span>+{item.points}</span>
                             </div>
-                          </td>
-                          <td className="py-4 px-6 whitespace-nowrap">
-                            <button
-                              onClick={() => handleOpenStudentHistory(item.studentId)}
-                              className={`group/btn flex items-center gap-2 px-3 py-1.5 rounded-xl border ${league.bg} ${league.border} hover:shadow-sm transition-all active:scale-95`}
-                              title="Click to view student full points breakdown"
-                            >
-                              <div className="text-left">
-                                <div className={`text-xs font-black flex items-center gap-1 ${league.color}`}>
-                                  <Wallet size={12} />
-                                  <span>{balanceInfo.totalPoints} PTS</span>
-                                </div>
-                                <div className="text-[8px] font-black uppercase text-slate-400 tracking-wider">
-                                  {league.name} • Rank #{balanceInfo.rank}
-                                </div>
-                              </div>
-                              <ChevronRight size={12} className="text-slate-400 group-hover/btn:translate-x-0.5 transition-transform" />
-                            </button>
                           </td>
                           <td className="py-4 px-6">
                             {item.imageUrl ? (
@@ -1045,10 +1095,6 @@ export default function AdminAchievements() {
               {/* Mobile Cards View (< lg) */}
               <div className="lg:hidden p-3.5 sm:p-4 space-y-3.5 bg-slate-50/50">
                 {displayedData.map((item) => {
-                  const studentId = item.studentId?._id;
-                  const balanceInfo = getStudentBalanceInfo(studentId);
-                  const league = balanceInfo.league;
-
                   return (
                     <div
                       key={item._id}
@@ -1059,9 +1105,6 @@ export default function AdminAchievements() {
                         <span className="flex items-center gap-1.5">
                           <Calendar size={12} className="text-slate-400" />
                           {formatDate(item.createdAt)}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase border ${league.bg} ${league.border} ${league.color}`}>
-                          {league.name} League • #{balanceInfo.rank}
                         </span>
                       </div>
 
@@ -1097,27 +1140,6 @@ export default function AdminAchievements() {
                             "{item.remarks}"
                           </div>
                         )}
-                      </div>
-
-                      {/* Student Total Balance Bar & Quick Action */}
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <button
-                          onClick={() => handleOpenStudentHistory(item.studentId)}
-                          className={`flex-1 flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${league.bg} ${league.border} active:scale-[0.98] transition-all`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <Wallet size={14} className={league.color} />
-                            <div className="text-left">
-                              <p className="text-[9px] font-bold uppercase text-slate-400 leading-none">Total Points Balance</p>
-                              <p className={`text-xs font-black ${league.color} mt-0.5`}>
-                                {balanceInfo.totalPoints} PTS
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-[10px] font-black uppercase text-indigo-600 flex items-center gap-1">
-                            Breakdown <ChevronRight size={12} />
-                          </span>
-                        </button>
                       </div>
 
                       {/* Proof button if available */}
@@ -1426,54 +1448,32 @@ export default function AdminAchievements() {
                   Quick Period Presets
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 7);
-                      setPdfStartDate(d.toISOString().split('T')[0]);
-                      setPdfEndDate(new Date().toISOString().split('T')[0]);
-                    }}
-                    className="p-2 bg-white hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200 rounded-xl text-[11px] font-black transition-all active:scale-95 text-slate-700 shadow-sm"
-                  >
-                    Last 7 Days
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 14);
-                      setPdfStartDate(d.toISOString().split('T')[0]);
-                      setPdfEndDate(new Date().toISOString().split('T')[0]);
-                    }}
-                    className="p-2 bg-white hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200 rounded-xl text-[11px] font-black transition-all active:scale-95 text-slate-700 shadow-sm"
-                  >
-                    Last 14 Days
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 30);
-                      setPdfStartDate(d.toISOString().split('T')[0]);
-                      setPdfEndDate(new Date().toISOString().split('T')[0]);
-                    }}
-                    className="p-2 bg-white hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200 rounded-xl text-[11px] font-black transition-all active:scale-95 text-slate-700 shadow-sm"
-                  >
-                    Last 30 Days
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(1); // 1st of current month
-                      setPdfStartDate(d.toISOString().split('T')[0]);
-                      setPdfEndDate(new Date().toISOString().split('T')[0]);
-                    }}
-                    className="p-2 bg-white hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200 rounded-xl text-[11px] font-black transition-all active:scale-95 text-slate-700 shadow-sm"
-                  >
-                    This Month
-                  </button>
+                  {(() => {
+                    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    const now = new Date();
+                    const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+                    const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                    const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+                    const presets = [
+                      { label: 'Last 7 Days', start: daysAgo(7), end: now },
+                      { label: 'This Month', start: new Date(now.getFullYear(), now.getMonth(), 1), end: now },
+                      { label: 'Last 30 Days', start: daysAgo(30), end: now },
+                      { label: lastMonthStart.toLocaleDateString('en-US', { month: 'long' }), start: lastMonthStart, end: lastMonthEnd },
+                    ];
+                    return presets.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => {
+                          setPdfStartDate(fmt(p.start));
+                          setPdfEndDate(fmt(p.end));
+                        }}
+                        className="p-2 bg-white hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200 rounded-xl text-[11px] font-black transition-all active:scale-95 text-slate-700 shadow-sm"
+                      >
+                        {p.label}
+                      </button>
+                    ));
+                  })()}
                 </div>
               </div>
 
@@ -1521,9 +1521,7 @@ export default function AdminAchievements() {
                     {pdfEndDate ? new Date(pdfEndDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Today'}
                   </span>
                 </div>
-                <p className="text-[10px] text-indigo-600/80 pt-1 border-t border-indigo-100 font-medium leading-normal">
-                  The PDF report will include full analytical breakdowns, all-time leaderboard, plus the <strong>Latest Zehnuth Top 10 Toppers</strong> based strictly on points earned in this date range.
-                </p>
+               
               </div>
 
             </div>
