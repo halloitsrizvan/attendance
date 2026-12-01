@@ -666,8 +666,54 @@ export default function ControlsPage() {
     // ----------------------------------------------------
     // MEDICAL LEAVE PDF (per student, current academic year)
     // ----------------------------------------------------
-    const MEDICAL_REASONS = ['Medical (Home)'];
     const MEDICAL_LIMIT = 7;
+
+    const evaluateMedicalMultiplier = (value) => {
+        if (typeof value === 'number') return value;
+        const text = String(value ?? '').trim();
+        if (!text) return 0;
+        if (text.includes('/')) {
+            const [numerator, denominator] = text.split('/').map(Number);
+            return Number.isFinite(numerator) && Number.isFinite(denominator) && denominator !== 0
+                ? numerator / denominator
+                : 0;
+        }
+        const parsed = Number(text);
+        return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    const formatMedicalCount = (value) => {
+        const number = Number(value) || 0;
+        const whole = Math.floor(number);
+        const decimal = number - whole;
+        let bestNumerator = 0;
+        let bestDenominator = 1;
+        let smallestDifference = 1;
+
+        for (let denominator = 2; denominator <= 12; denominator++) {
+            const numerator = Math.round(decimal * denominator);
+            const difference = Math.abs(decimal - numerator / denominator);
+            if (difference < smallestDifference) {
+                smallestDifference = difference;
+                bestNumerator = numerator;
+                bestDenominator = denominator;
+            }
+        }
+
+        if (smallestDifference < 0.01) {
+            if (bestNumerator === 0) return String(whole);
+            if (bestNumerator === bestDenominator) return String(whole + 1);
+
+            const gcd = (a, b) => b ? gcd(b, a % b) : a;
+            const divisor = gcd(bestNumerator, bestDenominator);
+            const numerator = bestNumerator / divisor;
+            const denominator = bestDenominator / divisor;
+            return whole === 0 ? `${numerator}/${denominator}` : `${whole} ${numerator}/${denominator}`;
+        }
+
+        const rounded = Math.round(number * 100) / 100;
+        return rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    };
 
     const handleExportMedicalPDF = async () => {
         try {
@@ -680,88 +726,128 @@ export default function ControlsPage() {
             }
 
             // Always use the current (active) academic year, regardless of the dropdown
-            const [leavesRes, studentsRes] = await Promise.all([
-                axios.get(`${API_PORT}/leave?academicYearId=${activeYear._id}`),
-                axios.get(`${API_PORT}/students`)
+            const today = new Date().toISOString().split('T')[0];
+            const [reportRes, settingsRes] = await Promise.all([
+                axios.get(`${API_PORT}/report/minus-advanced?fromDate=2020-01-01&toDate=${today}`),
+                axios.get(`${API_PORT}/settings`)
             ]);
-            const yearLeaves = Array.isArray(leavesRes.data) ? leavesRes.data : [];
-            const allStudents = Array.isArray(studentsRes.data) ? studentsRes.data : [];
+            const allStudents = Array.isArray(reportRes.data?.results) ? reportRes.data.results : [];
+            const templates = Array.isArray(settingsRes.data?.deduction_templates)
+                ? settingsRes.data.deduction_templates
+                : [];
+            const normalTemplate = templates.find(t => t.name?.trim().toLowerCase() === 'normal');
+            const multipliers = normalTemplate?.multipliers || {
+                Morning: { true: '1', active: true },
+                Afternoon: { true: '1', active: true },
+                Night: { true: '1', active: true },
+                Period: { true: '1', active: true },
+                Jamath: { true: '1', active: true },
+                Quiraath: { true: '1', active: true },
+                Weekend: { true: '1/6', active: true }
+            };
 
-            // Count medical leaves per student
-            const counts = {};
-            yearLeaves.forEach(l => {
-                const reason = (l.reason || '').trim();
-                if (!MEDICAL_REASONS.includes(reason)) return;
-                const sid = l.studentId?._id ? l.studentId._id.toString() : null;
-                if (!sid) return;
-                counts[sid] = (counts[sid] || 0) + 1;
-            });
+            const weightedMedicalCount = (student) => {
+                let total = 0;
+                const addCounters = (data, baseMultiplier) => {
+                    if (!data) return;
+                    const weekendMultiplier = multipliers.Weekend?.active
+                        ? evaluateMedicalMultiplier(multipliers.Weekend.true)
+                        : baseMultiplier;
+                    total += (data.medicalHomeAbsentOnLeaveTrue || 0) * baseMultiplier;
+                    total += (data.weekendMedicalHomeAbsentOnLeaveTrue || 0) * weekendMultiplier;
+                };
+
+                ['Morning', 'Afternoon', 'Night', 'Jamath', 'Quiraath'].forEach(type => {
+                    if (multipliers[type]?.active) {
+                        addCounters(student.groupedAttendance?.[type], evaluateMedicalMultiplier(multipliers[type].true));
+                    }
+                });
+                if (multipliers.Period?.active) {
+                    const periods = student.groupedAttendance?.Period?.periods || {};
+                    const periodMultiplier = evaluateMedicalMultiplier(multipliers.Period.true);
+                    Object.values(periods).forEach(period => addCounters(period, periodMultiplier));
+                }
+                return total;
+            };
 
             const sortedStudents = [...allStudents].sort((a, b) => {
-                const ca = Number(a.CLASS) || 0;
-                const cb = Number(b.CLASS) || 0;
+                const ca = Number(a.class) || 0;
+                const cb = Number(b.class) || 0;
                 if (ca !== cb) return ca - cb;
                 return (Number(a.SL) || 0) - (Number(b.SL) || 0);
             });
 
-            const rows = sortedStudents.map((s, idx) => {
-                return [
-                    idx + 1,
-                    s.ADNO ?? '-',
-                    s["FULL NAME"] || s["SHORT NAME"] || '-',
-                    s.CLASS ?? '-',
-                    counts[s._id?.toString()] || 0
-                ];
+            // Group students by class (one page per class)
+            const byClass = {};
+            sortedStudents.forEach(s => {
+                const cls = s.class ?? '-';
+                if (!byClass[cls]) byClass[cls] = [];
+                byClass[cls].push(s);
             });
-
-            const overLimitCount = rows.filter(r => r[4] > MEDICAL_LIMIT).length;
+            const classKeys = Object.keys(byClass).sort((a, b) => (Number(a) || 0) - (Number(b) || 0));
 
             const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+            const generatedOn = `${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
-            doc.setFillColor(10, 132, 198);
-            doc.rect(0, 0, 210, 26, 'F');
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(16);
-            doc.setTextColor(255, 255, 255);
-            doc.text('MEDICAL LEAVE REPORT', 14, 12);
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(9);
-            doc.setTextColor(225, 240, 255);
-            doc.text(`Academic Session: ${activeYear.name}   |   Generated On: ${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 14, 19);
+            if (classKeys.length === 0) classKeys.push(null);
 
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(8.5);
-            doc.setTextColor(71, 85, 105);
-            doc.text(`Counts Medical (Home) leaves only.  Counts above ${MEDICAL_LIMIT} are shown in red (${overLimitCount} student${overLimitCount === 1 ? '' : 's'}).`, 14, 33);
+            classKeys.forEach((cls, pageIdx) => {
+                if (pageIdx > 0) doc.addPage();
 
-            autoTable(doc, {
-                startY: 37,
-                head: [['#', 'AD No', 'Student Name', 'Class', 'Medical Leaves']],
-                body: rows.length > 0 ? rows : [['-', '-', 'No students found', '-', '0']],
-                theme: 'grid',
-                headStyles: {
-                    fillColor: [10, 132, 198],
-                    textColor: [255, 255, 255],
-                    fontStyle: 'bold',
-                    fontSize: 8,
-                    halign: 'center'
-                },
-                bodyStyles: { fontSize: 8, textColor: [51, 65, 85] },
-                columnStyles: {
-                    0: { halign: 'center', cellWidth: 10 },
-                    1: { halign: 'center', cellWidth: 18 },
-                    2: { cellWidth: 'auto' },
-                    3: { halign: 'center', cellWidth: 16 },
-                    4: { halign: 'center', cellWidth: 30, fontStyle: 'bold' }
-                },
-                alternateRowStyles: { fillColor: [248, 250, 252] },
-                margin: { left: 14, right: 14 },
-                didParseCell: (data) => {
-                    if (data.section === 'body' && data.column.index === 4 && Number(data.cell.raw) > MEDICAL_LIMIT) {
-                        data.cell.styles.textColor = [220, 38, 38];
-                        data.cell.styles.fontStyle = 'bold';
+                const classStudents = cls === null ? [] : byClass[cls];
+                const rows = classStudents.map((s, idx) => [
+                    idx + 1,
+                    s.ad ?? '-',
+                    s.nameOfStd || '-',
+                    weightedMedicalCount(s)
+                ]);
+                const overLimitCount = rows.filter(r => r[3] > MEDICAL_LIMIT).length;
+
+                doc.setFillColor(10, 132, 198);
+                doc.rect(0, 0, 210, 26, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(16);
+                doc.setTextColor(255, 255, 255);
+                doc.text(cls === null ? 'MEDICAL LEAVE REPORT' : `MEDICAL LEAVE REPORT - CLASS ${cls}`, 14, 12);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(9);
+                doc.setTextColor(225, 240, 255);
+                doc.text(`Academic Session: ${activeYear.name}   |   Generated On: ${generatedOn}`, 14, 19);
+
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8.5);
+                doc.setTextColor(71, 85, 105);
+                doc.text(`Medical (Home) absent sessions, weighted by the Settings "Normal" deduction template. Counts above ${MEDICAL_LIMIT} are red (${overLimitCount} student${overLimitCount === 1 ? '' : 's'}).`, 14, 33);
+
+                autoTable(doc, {
+                    startY: 37,
+                    head: [['#', 'AD No', 'Student Name', 'Medical Leaves']],
+                    body: rows.length > 0 ? rows.map(row => [...row.slice(0, 3), formatMedicalCount(row[3])]) : [['-', '-', 'No students found', '0']],
+                    theme: 'grid',
+                    headStyles: {
+                        fillColor: [10, 132, 198],
+                        textColor: [255, 255, 255],
+                        fontStyle: 'bold',
+                        fontSize: 8,
+                        halign: 'center'
+                    },
+                    bodyStyles: { fontSize: 8, textColor: [51, 65, 85] },
+                    columnStyles: {
+                        0: { halign: 'center', cellWidth: 10 },
+                        1: { halign: 'center', cellWidth: 18 },
+                        2: { cellWidth: 'auto' },
+                        3: { halign: 'center', cellWidth: 30, fontStyle: 'bold' }
+                    },
+                    alternateRowStyles: { fillColor: [248, 250, 252] },
+                    margin: { left: 14, right: 14 },
+                    didParseCell: (data) => {
+                        const numericCount = rows[data.row.index]?.[3] || 0;
+                        if (data.section === 'body' && data.column.index === 3 && numericCount > MEDICAL_LIMIT) {
+                            data.cell.styles.textColor = [220, 38, 38];
+                            data.cell.styles.fontStyle = 'bold';
+                        }
                     }
-                }
+                });
             });
 
             const pageCount = doc.internal.getNumberOfPages();
@@ -834,7 +920,10 @@ export default function ControlsPage() {
 
             doc.setFontSize(8.5);
             doc.setTextColor(71, 85, 105);
-            doc.text('Sessions = number of days attendance was taken for each class at each time.', 14, 33);
+            const startLabel = res.data?.sessionStart
+                ? new Date(`${res.data.sessionStart}T00:00:00`).toLocaleDateString('en-GB')
+                : '-';
+            doc.text(`Session start: ${startLabel}.  Sessions = number of days attendance was taken for each class at each time.`, 14, 33);
 
             autoTable(doc, {
                 startY: 37,

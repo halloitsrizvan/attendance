@@ -25,10 +25,25 @@ export async function GET(req) {
     }
     const yearObjectId = new mongoose.Types.ObjectId(yearId.toString());
 
-    const [year, grouped, classDocs] = await Promise.all([
-      AcademicYear.findById(yearObjectId).select("name").lean(),
+    const year = await AcademicYear.findById(yearObjectId).select("name createdAt").lean();
+    if (!year) {
+      return NextResponse.json({ error: "Academic year not found" }, { status: 404 });
+    }
+
+    // Session starts on the (IST) day the academic year was created.
+    // Records tagged to this year but dated before that day are excluded.
+    const startDay = new Date(year.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const sessionStart = new Date(`${startDay}T00:00:00+05:30`);
+
+    const [grouped, classDocs] = await Promise.all([
       Attendance.aggregate([
-        { $match: { academicYearId: yearObjectId, attendanceTime: { $in: TIMES } } },
+        {
+          $match: {
+            academicYearId: yearObjectId,
+            attendanceTime: { $in: TIMES },
+            attendanceDate: { $gte: sessionStart },
+          },
+        },
         {
           $group: {
             _id: {
@@ -63,7 +78,8 @@ export async function GET(req) {
 
     return NextResponse.json({
       academicYearId: yearObjectId,
-      academicYearName: year?.name || "",
+      academicYearName: year.name || "",
+      sessionStart: startDay,
       classes,
     });
   } catch (error) {

@@ -137,6 +137,8 @@ export async function GET(req) {
             weekendLateAbsentOnLeaveTrue: 0,
             medicalAbsentOnLeaveTrue: 0,
             weekendMedicalAbsentOnLeaveTrue: 0,
+            medicalHomeAbsentOnLeaveTrue: 0,
+            weekendMedicalHomeAbsentOnLeaveTrue: 0,
             documentedMedicalAbsentOnLeaveTrue: 0,
             weekendDocumentedMedicalAbsentOnLeaveTrue: 0,
             ogeaAbsentOnLeaveTrue: 0,
@@ -152,12 +154,14 @@ export async function GET(req) {
         if (record.status === 'Absent') {
           // Check for Medical Leaves
           let isMedical = false;
+          let isMedicalHome = false;
           let isOtherDocumented = false;
           let isOgea = false;
 
           if (record.onLeave && record.leaveId) {
             const reason = record.leaveId.reason;
             isMedical = reason === 'Medical (Home)' || reason === 'Medical (Room)' || reason === 'Hospital';
+            isMedicalHome = reason === 'Medical (Home)';
             isOgea = reason === 'OGEA';
             const recordIsDocumented = record.leaveId.documented === true || record.leaveId.programDocumented === true;
             
@@ -189,6 +193,10 @@ export async function GET(req) {
               if (weekend) obj.weekendMedicalAbsentOnLeaveTrue++;
               else obj.medicalAbsentOnLeaveTrue++;
             }
+            if (isMedicalHome) {
+              if (weekend) obj.weekendMedicalHomeAbsentOnLeaveTrue++;
+              else obj.medicalHomeAbsentOnLeaveTrue++;
+            }
             if (isMedical && isDocumented) {
               if (weekend) obj.weekendDocumentedMedicalAbsentOnLeaveTrue++;
               else obj.documentedMedicalAbsentOnLeaveTrue++;
@@ -219,6 +227,8 @@ export async function GET(req) {
                   weekendLateAbsentOnLeaveTrue: 0,
                   medicalAbsentOnLeaveTrue: 0,
                   weekendMedicalAbsentOnLeaveTrue: 0,
+                  medicalHomeAbsentOnLeaveTrue: 0,
+                  weekendMedicalHomeAbsentOnLeaveTrue: 0,
                   documentedMedicalAbsentOnLeaveTrue: 0,
                   weekendDocumentedMedicalAbsentOnLeaveTrue: 0,
                   ogeaAbsentOnLeaveTrue: 0,
