@@ -2,14 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigationRouter as useRouter } from '@/components/navigation/NavigationProvider';
-import { 
-    Sliders, Star, Trophy, Calendar, Users, FileText, 
-    TrendingUp, Award, Loader2, ArrowLeft, RefreshCw,
-    CheckCircle2, ChevronRight, BarChart3, AlertCircle, Copy,
-    Download, Search, Filter, ShieldCheck, Clock, Activity,
-    Layers, PieChart, Check, CalendarDays, ExternalLink,
-    FileSpreadsheet, ArrowDownRight, UserCheck
-} from 'lucide-react';
+import { Loader2, RefreshCw, Copy, Check, Download } from 'lucide-react';
 import axios from 'axios';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -44,6 +37,8 @@ export default function ControlsPage() {
     const [classFilter, setClassFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     const [exportingPdf, setExportingPdf] = useState(false);
+    const [exportingMedicalPdf, setExportingMedicalPdf] = useState(false);
+    const [exportingSessionsPdf, setExportingSessionsPdf] = useState(false);
 
     // Initial load: Profile & Data
     useEffect(() => {
@@ -668,301 +663,346 @@ export default function ControlsPage() {
         }
     };
 
+    // ----------------------------------------------------
+    // MEDICAL LEAVE PDF (per student, current academic year)
+    // ----------------------------------------------------
+    const MEDICAL_REASONS = ['Medical (Home)'];
+    const MEDICAL_LIMIT = 7;
+
+    const handleExportMedicalPDF = async () => {
+        try {
+            setExportingMedicalPdf(true);
+
+            const activeYear = academicYears.find(y => y.isActive);
+            if (!activeYear) {
+                alert("No active academic year found.");
+                return;
+            }
+
+            // Always use the current (active) academic year, regardless of the dropdown
+            const [leavesRes, studentsRes] = await Promise.all([
+                axios.get(`${API_PORT}/leave?academicYearId=${activeYear._id}`),
+                axios.get(`${API_PORT}/students`)
+            ]);
+            const yearLeaves = Array.isArray(leavesRes.data) ? leavesRes.data : [];
+            const allStudents = Array.isArray(studentsRes.data) ? studentsRes.data : [];
+
+            // Count medical leaves per student
+            const counts = {};
+            yearLeaves.forEach(l => {
+                const reason = (l.reason || '').trim();
+                if (!MEDICAL_REASONS.includes(reason)) return;
+                const sid = l.studentId?._id ? l.studentId._id.toString() : null;
+                if (!sid) return;
+                counts[sid] = (counts[sid] || 0) + 1;
+            });
+
+            const sortedStudents = [...allStudents].sort((a, b) => {
+                const ca = Number(a.CLASS) || 0;
+                const cb = Number(b.CLASS) || 0;
+                if (ca !== cb) return ca - cb;
+                return (Number(a.SL) || 0) - (Number(b.SL) || 0);
+            });
+
+            const rows = sortedStudents.map((s, idx) => {
+                return [
+                    idx + 1,
+                    s.ADNO ?? '-',
+                    s["FULL NAME"] || s["SHORT NAME"] || '-',
+                    s.CLASS ?? '-',
+                    counts[s._id?.toString()] || 0
+                ];
+            });
+
+            const overLimitCount = rows.filter(r => r[4] > MEDICAL_LIMIT).length;
+
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+            doc.setFillColor(10, 132, 198);
+            doc.rect(0, 0, 210, 26, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(16);
+            doc.setTextColor(255, 255, 255);
+            doc.text('MEDICAL LEAVE REPORT', 14, 12);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            doc.setTextColor(225, 240, 255);
+            doc.text(`Academic Session: ${activeYear.name}   |   Generated On: ${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 14, 19);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(71, 85, 105);
+            doc.text(`Counts Medical (Home) leaves only.  Counts above ${MEDICAL_LIMIT} are shown in red (${overLimitCount} student${overLimitCount === 1 ? '' : 's'}).`, 14, 33);
+
+            autoTable(doc, {
+                startY: 37,
+                head: [['#', 'AD No', 'Student Name', 'Class', 'Medical Leaves']],
+                body: rows.length > 0 ? rows : [['-', '-', 'No students found', '-', '0']],
+                theme: 'grid',
+                headStyles: {
+                    fillColor: [10, 132, 198],
+                    textColor: [255, 255, 255],
+                    fontStyle: 'bold',
+                    fontSize: 8,
+                    halign: 'center'
+                },
+                bodyStyles: { fontSize: 8, textColor: [51, 65, 85] },
+                columnStyles: {
+                    0: { halign: 'center', cellWidth: 10 },
+                    1: { halign: 'center', cellWidth: 18 },
+                    2: { cellWidth: 'auto' },
+                    3: { halign: 'center', cellWidth: 16 },
+                    4: { halign: 'center', cellWidth: 30, fontStyle: 'bold' }
+                },
+                alternateRowStyles: { fillColor: [248, 250, 252] },
+                margin: { left: 14, right: 14 },
+                didParseCell: (data) => {
+                    if (data.section === 'body' && data.column.index === 4 && Number(data.cell.raw) > MEDICAL_LIMIT) {
+                        data.cell.styles.textColor = [220, 38, 38];
+                        data.cell.styles.fontStyle = 'bold';
+                    }
+                }
+            });
+
+            const pageCount = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= pageCount; i++) {
+                doc.setPage(i);
+                doc.setFontSize(7.5);
+                doc.setTextColor(148, 163, 184);
+                doc.text(
+                    `Medical Leave Report • Page ${i} of ${pageCount} • Generated by StudentAdmin`,
+                    105,
+                    290,
+                    { align: 'center' }
+                );
+            }
+
+            const cleanSessionName = String(activeYear.name || 'Session').replace(/[^a-zA-Z0-9]/g, '_');
+            doc.save(`Medical_Leave_Report_${cleanSessionName}_${new Date().toISOString().split('T')[0]}.pdf`);
+        } catch (err) {
+            console.error("Error exporting medical leave PDF:", err);
+            alert("Failed to export Medical Leave PDF. Please try again.");
+        } finally {
+            setExportingMedicalPdf(false);
+        }
+    };
+
+    // ----------------------------------------------------
+    // ATTENDANCE SESSIONS PDF (per class, current academic year)
+    // ----------------------------------------------------
+    const handleExportSessionsPDF = async () => {
+        try {
+            setExportingSessionsPdf(true);
+
+            const activeYear = academicYears.find(y => y.isActive);
+            if (!activeYear) {
+                alert("No active academic year found.");
+                return;
+            }
+
+            const res = await axios.get(`${API_PORT}/report/session-counts?academicYearId=${activeYear._id}`);
+            const classes = Array.isArray(res.data?.classes) ? res.data.classes : [];
+            const yearName = res.data?.academicYearName || activeYear.name;
+
+            const rows = classes.map((c, idx) => [
+                idx + 1,
+                `Class ${c.classNumber}`,
+                c.Morning,
+                c.Afternoon,
+                c.Night,
+                c.total
+            ]);
+            const totals = classes.reduce((acc, c) => ({
+                Morning: acc.Morning + c.Morning,
+                Afternoon: acc.Afternoon + c.Afternoon,
+                Night: acc.Night + c.Night,
+                total: acc.total + c.total
+            }), { Morning: 0, Afternoon: 0, Night: 0, total: 0 });
+
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+            doc.setFillColor(10, 132, 198);
+            doc.rect(0, 0, 210, 26, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(16);
+            doc.setTextColor(255, 255, 255);
+            doc.text('ATTENDANCE SESSIONS REPORT', 14, 12);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            doc.setTextColor(225, 240, 255);
+            doc.text(`Academic Session: ${yearName}   |   Generated On: ${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 14, 19);
+
+            doc.setFontSize(8.5);
+            doc.setTextColor(71, 85, 105);
+            doc.text('Sessions = number of days attendance was taken for each class at each time.', 14, 33);
+
+            autoTable(doc, {
+                startY: 37,
+                head: [['#', 'Class', 'Morning', 'Afternoon', 'Night', 'Total']],
+                body: rows.length > 0 ? rows : [['-', 'No data', '0', '0', '0', '0']],
+                foot: rows.length > 0 ? [['', 'All Classes', totals.Morning, totals.Afternoon, totals.Night, totals.total]] : undefined,
+                theme: 'grid',
+                headStyles: {
+                    fillColor: [10, 132, 198],
+                    textColor: [255, 255, 255],
+                    fontStyle: 'bold',
+                    fontSize: 9,
+                    halign: 'center'
+                },
+                footStyles: {
+                    fillColor: [241, 245, 249],
+                    textColor: [15, 23, 42],
+                    fontStyle: 'bold',
+                    fontSize: 9,
+                    halign: 'center'
+                },
+                bodyStyles: { fontSize: 9, textColor: [51, 65, 85], halign: 'center' },
+                columnStyles: {
+                    0: { cellWidth: 12 },
+                    1: { fontStyle: 'bold', halign: 'left' },
+                    5: { fontStyle: 'bold' }
+                },
+                alternateRowStyles: { fillColor: [248, 250, 252] },
+                margin: { left: 14, right: 14 }
+            });
+
+            const pageCount = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= pageCount; i++) {
+                doc.setPage(i);
+                doc.setFontSize(7.5);
+                doc.setTextColor(148, 163, 184);
+                doc.text(
+                    `Attendance Sessions Report • Page ${i} of ${pageCount} • Generated by StudentAdmin`,
+                    105,
+                    290,
+                    { align: 'center' }
+                );
+            }
+
+            const cleanSessionName = String(yearName || 'Session').replace(/[^a-zA-Z0-9]/g, '_');
+            doc.save(`Attendance_Sessions_${cleanSessionName}_${new Date().toISOString().split('T')[0]}.pdf`);
+        } catch (err) {
+            console.error("Error exporting attendance sessions PDF:", err);
+            alert("Failed to export Attendance Sessions PDF. Please try again.");
+        } finally {
+            setExportingSessionsPdf(false);
+        }
+    };
+
     if (loading) {
         return <PortalSkeleton hasBanner={false} />;
     }
 
+    const hasActiveYear = academicYears.some(y => y.isActive);
+
+    const btnPrimary = "inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors";
+    const btnSecondary = "inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-sm font-medium transition-colors";
+    const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500";
+    const sectionCls = "bg-white rounded-xl border border-slate-200";
+    const thCls = "py-2.5 px-4 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide";
+    const tdCls = "py-2.5 px-4 text-sm text-slate-700";
+
+    const statusStyles = {
+        returned: 'text-emerald-700 bg-emerald-50',
+        active: 'text-amber-700 bg-amber-50',
+        late: 'text-rose-700 bg-rose-50',
+        pending: 'text-slate-600 bg-slate-100',
+        scheduled: 'text-blue-700 bg-blue-50'
+    };
+
+    const Stat = ({ label, value, note }) => (
+        <div className="bg-white px-5 py-4 min-w-0">
+            <div className="text-xs font-medium text-slate-500">{label}</div>
+            <div className="mt-1 text-xl font-semibold text-slate-900 truncate" title={String(value)}>{value}</div>
+            {note && <div className="mt-0.5 text-xs text-slate-500">{note}</div>}
+        </div>
+    );
+
     return (
-        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-7xl mx-auto px-1 pb-16">
-            
-            {/* Top Hub Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-6 py-4 rounded-3xl border border-slate-100 shadow-sm">
-                <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center font-black">
-                        <Sliders size={20} />
-                    </div>
-                    <div>
-                        <div className="text-xs font-black uppercase tracking-wider text-blue-600">StudentAdmin Controls</div>
-                        <div className="text-sm font-bold text-slate-700">Central Analytics & Performance Reporting Hub</div>
-                    </div>
-                </div>
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-black border border-emerald-100">
-                        <ShieldCheck size={14} />
-                        <span>StudentAdmin Verified</span>
-                    </span>
-                </div>
+        <div className="max-w-6xl mx-auto px-1 pb-16 space-y-6">
+
+            {/* Page header */}
+            <div>
+                <h1 className="text-2xl font-semibold text-slate-900">Controls</h1>
+                <p className="mt-1 text-sm text-slate-500">Zehnuth points and leave reports for StudentAdmin.</p>
             </div>
 
-            {/* ============================================================ */}
-            {/* 2 MAIN MODULE SELECTOR CARDS */}
-            {/* ============================================================ */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* CARD 1: Class-wise Zehnuth Analytics */}
-                <div 
-                    onClick={() => setActiveTab('zehnuth')}
-                    className={`cursor-pointer group relative p-7 rounded-[2.2rem] border transition-all duration-300 overflow-hidden ${
-                        activeTab === 'zehnuth'
-                            ? 'bg-white border-blue-500 shadow-xl shadow-blue-500/10 ring-2 ring-blue-500/20'
-                            : 'bg-white/80 hover:bg-white border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow-md'
-                    }`}
-                >
-                    {/* Background Glow */}
-                    <div className={`absolute -right-8 -top-8 w-36 h-36 rounded-full blur-3xl transition-opacity duration-300 ${
-                        activeTab === 'zehnuth' ? 'bg-blue-400/20 opacity-100' : 'bg-blue-300/10 opacity-40 group-hover:opacity-80'
-                    }`} />
-
-                    <div className="relative z-10 flex flex-col justify-between h-full space-y-5">
-                        <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-center gap-4">
-                                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all duration-300 ${
-                                    activeTab === 'zehnuth' 
-                                        ? 'bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/30 scale-105' 
-                                        : 'bg-blue-50 text-blue-600 group-hover:bg-blue-100'
-                                }`}>
-                                    <Trophy size={28} />
-                                </div>
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[10px] font-black uppercase tracking-wider text-blue-600">Module 01</span>
-                                        {activeTab === 'zehnuth' && (
-                                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-extrabold flex items-center gap-1">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse"></span>
-                                                Active View
-                                            </span>
-                                        )}
-                                    </div>
-                                    <h2 className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                                        Class-wise Zehnuth Analytics
-                                    </h2>
-                                </div>
-                            </div>
-
-                            <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                                activeTab === 'zehnuth' 
-                                    ? 'bg-blue-600 text-white' 
-                                    : 'bg-slate-100 text-slate-400 group-hover:text-slate-600'
-                            }`}>
-                                <ChevronRight size={18} className={`transition-transform duration-300 ${activeTab === 'zehnuth' ? 'rotate-90' : 'group-hover:translate-x-0.5'}`} />
-                            </div>
-                        </div>
-
-                        <p className="text-xs font-semibold text-slate-500 leading-relaxed">
-                            Monitor academic achievements, monthly points distribution, leaderboard rankings, and class-wise performance.
-                        </p>
-
-                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-600">
-                            <span className="flex items-center gap-1.5 text-blue-600 font-extrabold">
-                                <Star size={14} className="fill-blue-600 text-blue-600" />
-                                <span>{zehnuthStats.totalApprovedPoints} Total Points</span>
-                            </span>
-                            <span className="text-slate-400 font-semibold">
-                                {allUniqueClasses.length} Classes Ranked
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* CARD 2: Leave Report Analytics */}
-                <div 
-                    onClick={() => setActiveTab('leave')}
-                    className={`cursor-pointer group relative p-7 rounded-[2.2rem] border transition-all duration-300 overflow-hidden ${
-                        activeTab === 'leave'
-                            ? 'bg-white border-indigo-500 shadow-xl shadow-indigo-500/10 ring-2 ring-indigo-500/20'
-                            : 'bg-white/80 hover:bg-white border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow-md'
-                    }`}
-                >
-                    {/* Background Glow */}
-                    <div className={`absolute -right-8 -top-8 w-36 h-36 rounded-full blur-3xl transition-opacity duration-300 ${
-                        activeTab === 'leave' ? 'bg-indigo-400/20 opacity-100' : 'bg-indigo-300/10 opacity-40 group-hover:opacity-80'
-                    }`} />
-
-                    <div className="relative z-10 flex flex-col justify-between h-full space-y-5">
-                        <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-center gap-4">
-                                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all duration-300 ${
-                                    activeTab === 'leave' 
-                                        ? 'bg-gradient-to-tr from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/30 scale-105' 
-                                        : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100'
-                                }`}>
-                                    <FileSpreadsheet size={28} />
-                                </div>
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600">Module 02</span>
-                                        {activeTab === 'leave' && (
-                                            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold flex items-center gap-1">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse"></span>
-                                                Active View
-                                            </span>
-                                        )}
-                                    </div>
-                                    <h2 className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                                        Leave Report Analytics
-                                    </h2>
-                                </div>
-                            </div>
-
-                            <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                                activeTab === 'leave' 
-                                    ? 'bg-indigo-600 text-white' 
-                                    : 'bg-slate-100 text-slate-400 group-hover:text-slate-600'
-                            }`}>
-                                <ChevronRight size={18} className={`transition-transform duration-300 ${activeTab === 'leave' ? 'rotate-90' : 'group-hover:translate-x-0.5'}`} />
-                            </div>
-                        </div>
-
-                        <p className="text-xs font-semibold text-slate-500 leading-relaxed">
-                            Filter by academic year session, examine class leave trends, analyze top reasons, explore records & export PDF reports.
-                        </p>
-
-                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-600">
-                            <span className="flex items-center gap-1.5 text-indigo-600 font-extrabold">
-                                <CalendarDays size={14} />
-                                <span>{leaveStatsSummary.totalLeaves} Leaves ({selectedYearName})</span>
-                            </span>
-                            <span className="text-slate-400 font-semibold">
-                                {academicYears.length} Sessions Available
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
+            {/* Tabs */}
+            <div className="border-b border-slate-200 flex gap-6">
+                {[
+                    { id: 'zehnuth', label: 'Zehnuth Points' },
+                    { id: 'leave', label: 'Leave Reports' }
+                ].map(tab => (
+                    <button
+                        key={tab.id}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`-mb-px pb-3 text-sm font-medium border-b-2 transition-colors ${
+                            activeTab === tab.id
+                                ? 'border-slate-900 text-slate-900'
+                                : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                        {tab.label}
+                    </button>
+                ))}
             </div>
 
-            {/* ============================================================ */}
-            {/* VIEW 1: ZEHNUTH ANALYTICS */}
-            {/* ============================================================ */}
+            {/* ============================ ZEHNUTH ============================ */}
             {activeTab === 'zehnuth' && (
-                <div className="space-y-8 animate-in fade-in duration-300">
-                    
-                    {/* View Header */}
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm relative overflow-hidden">
-                        <div className="absolute right-0 top-0 w-32 h-32 bg-blue-50 rounded-full blur-2xl opacity-60 -mr-6 -mt-6"></div>
-                        <div className="relative z-10 space-y-1">
-                            <div className="flex items-center gap-3 text-blue-600 font-bold text-sm tracking-widest uppercase">
-                                <Trophy size={18} className="animate-pulse" />
-                                <span>Class-wise Zehnuth Analytics</span>
-                            </div>
-                            <h2 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">Academic & Activity Points</h2>
-                            <p className="text-sm font-semibold text-slate-400">Track and analyze approved student achievement points across all classes.</p>
-                        </div>
-                        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto relative z-10">
-                            <button 
-                                onClick={handleCopy}
-                                disabled={classWiseData.length === 0}
-                                className="flex items-center justify-center gap-2 px-6 py-3.5 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-600 font-bold text-sm rounded-2xl transition-all border border-blue-100 w-full sm:flex-1 md:w-auto shadow-sm active:scale-95"
-                            >
-                                {copied ? (
-                                    <>
-                                        <CheckCircle2 size={16} className="text-emerald-500" />
-                                        <span>Copied!</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Copy size={16} />
-                                        <span>Copy Points Data</span>
-                                    </>
-                                )}
+                <div className="space-y-6">
+
+                    {/* Toolbar */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-sm text-slate-500">Approved points by class.</p>
+                        <div className="flex gap-2">
+                            <button onClick={handleCopy} disabled={classWiseData.length === 0} className={btnSecondary}>
+                                {copied ? <Check size={16} /> : <Copy size={16} />}
+                                {copied ? 'Copied' : 'Copy data'}
                             </button>
-                            <button 
-                                onClick={handleRefreshZehnuth}
-                                disabled={refreshingZehnuth}
-                                className="flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-50 hover:bg-slate-100 disabled:opacity-50 text-slate-600 font-bold text-sm rounded-2xl transition-all border border-slate-100 w-full sm:flex-1 md:w-auto shadow-sm active:scale-95"
-                            >
-                                <RefreshCw size={16} className={refreshingZehnuth ? "animate-spin text-blue-600" : ""} />
-                                {refreshingZehnuth ? "Refreshing..." : "Refresh Points"}
+                            <button onClick={handleRefreshZehnuth} disabled={refreshingZehnuth} className={btnSecondary}>
+                                <RefreshCw size={16} className={refreshingZehnuth ? 'animate-spin' : ''} />
+                                Refresh
                             </button>
                         </div>
                     </div>
 
-                    {/* Quick Stats Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                        <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-5 transition-transform hover:-translate-y-1 duration-300">
-                            <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center text-amber-500 shrink-0">
-                                <Trophy size={28} />
-                            </div>
-                            <div className="space-y-0.5">
-                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Top Performing Class</span>
-                                <div className="text-xl font-black text-slate-800">{zehnuthStats.topClass}</div>
-                            </div>
-                        </div>
-
-                        <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-5 transition-transform hover:-translate-y-1 duration-300">
-                            <div className="w-14 h-14 rounded-2xl bg-blue-50 flex items-center justify-center text-blue-500 shrink-0">
-                                <Star size={28} />
-                            </div>
-                            <div className="space-y-0.5">
-                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Total Approved Points</span>
-                                <div className="text-xl font-black text-slate-800">{zehnuthStats.totalApprovedPoints} <span className="text-xs font-semibold text-slate-400">pts</span></div>
-                            </div>
-                        </div>
-
-                        <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-5 transition-transform hover:-translate-y-1 duration-300">
-                            <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-500 shrink-0">
-                                <FileText size={28} />
-                            </div>
-                            <div className="space-y-0.5">
-                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Total Submissions</span>
-                                <div className="text-xl font-black text-slate-800">{zehnuthStats.totalSubmissions} <span className="text-xs font-semibold text-slate-400">records</span></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Filter Section */}
-                    <div className="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-violet-50 text-violet-500 flex items-center justify-center">
-                                    <Calendar size={20} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-black text-slate-800">Select Months</h3>
-                                    <p className="text-xs text-slate-400 font-bold">Filter performance data by single or multiple months.</p>
-                                </div>
-                            </div>
+                    {/* Month filter */}
+                    <div className={`${sectionCls} p-4`}>
+                        <div className="flex items-center justify-between mb-3">
+                            <span className="text-sm font-medium text-slate-800">Months</span>
                             {selectedMonths.length > 0 && (
-                                <button 
-                                    onClick={clearMonthFilters}
-                                    className="text-xs font-black text-rose-500 hover:text-rose-600 uppercase tracking-widest transition-colors flex items-center gap-1.5 self-start sm:self-auto"
-                                >
-                                    Reset Filter ({selectedMonths.length})
+                                <button onClick={clearMonthFilters} className="text-sm text-slate-500 hover:text-slate-900">
+                                    Clear ({selectedMonths.length})
                                 </button>
                             )}
                         </div>
-
                         {availableMonths.length === 0 ? (
-                            <div className="text-center py-6 text-sm font-semibold text-slate-400">
-                                No achievement records available to generate month filters.
-                            </div>
+                            <p className="text-sm text-slate-500">No approved points yet.</p>
                         ) : (
-                            <div className="flex flex-wrap gap-2.5 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
+                            <div className="flex flex-wrap gap-2">
                                 <button
                                     onClick={clearMonthFilters}
-                                    className={`px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-200 border ${
+                                    className={`px-3 py-1.5 rounded-md text-sm border transition-colors ${
                                         selectedMonths.length === 0
-                                        ? 'bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-200'
-                                        : 'bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100'
+                                            ? 'bg-slate-900 border-slate-900 text-white'
+                                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                                     }`}
                                 >
-                                    All Months
+                                    All months
                                 </button>
-
                                 {availableMonths.map(({ key, label }) => {
                                     const isSelected = selectedMonths.includes(key);
                                     return (
                                         <button
                                             key={key}
                                             onClick={() => toggleMonth(key)}
-                                            className={`px-5 py-3 rounded-2xl text-xs font-black transition-all duration-200 border flex items-center gap-2 ${
+                                            className={`px-3 py-1.5 rounded-md text-sm border transition-colors ${
                                                 isSelected
-                                                ? 'bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-200'
-                                                : 'bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100'
+                                                    ? 'bg-slate-900 border-slate-900 text-white'
+                                                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                                             }`}
                                         >
-                                            <span>{label}</span>
-                                            {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>}
+                                            {label}
                                         </button>
                                     );
                                 })}
@@ -970,541 +1010,289 @@ export default function ControlsPage() {
                         )}
                     </div>
 
-                    {/* Class Leaderboard and Details */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                        
-                        {/* Class Performance Leaderboard */}
-                        <div className="lg:col-span-2 bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-500 flex items-center justify-center">
-                                    <BarChart3 size={20} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-black text-slate-800">Class Performance Rankings</h3>
-                                    <p className="text-xs text-slate-400 font-bold">List of all classes sorted by points in the selected timeframe.</p>
-                                </div>
-                            </div>
+                    {/* Summary */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-slate-200 rounded-xl border border-slate-200 overflow-hidden">
+                        <Stat label="Top class" value={zehnuthStats.topClass} />
+                        <Stat label="Total points" value={zehnuthStats.totalApprovedPoints} />
+                        <Stat label="Submissions" value={zehnuthStats.totalSubmissions} />
+                    </div>
 
-                            {classWiseData.length === 0 ? (
-                                <div className="flex flex-col items-center justify-center py-16 text-center space-y-3">
-                                    <AlertCircle className="w-12 h-12 text-slate-300" />
-                                    <div className="text-slate-400 font-bold text-sm">No approved points found for the selected filter.</div>
-                                </div>
-                            ) : (
-                                <div className="space-y-4">
-                                    {classWiseData.map((item, index) => {
-                                        const rank = index + 1;
-                                        const pointsPercent = Math.round((item.totalPoints / maxPoints) * 100);
-                                        
-                                        let rankBg = 'bg-slate-50 text-slate-600';
-                                        let rankBorder = 'border-slate-100';
-                                        if (rank === 1 && item.totalPoints > 0) {
-                                            rankBg = 'bg-amber-500 text-white shadow-md shadow-amber-200';
-                                            rankBorder = 'border-amber-500';
-                                        } else if (rank === 2 && item.totalPoints > 0) {
-                                            rankBg = 'bg-slate-300 text-slate-800';
-                                            rankBorder = 'border-slate-300';
-                                        } else if (rank === 3 && item.totalPoints > 0) {
-                                            rankBg = 'bg-amber-700 text-white';
-                                            rankBorder = 'border-amber-700';
-                                        }
-
-                                        return (
-                                            <div 
-                                                key={item.classNum}
-                                                className="p-5 border border-slate-100 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:bg-slate-50/50 hover:shadow-sm"
-                                            >
-                                                <div className="flex items-center gap-4">
-                                                    <div className={`w-10 h-10 rounded-xl font-black text-sm flex items-center justify-center shrink-0 border ${rankBg} ${rankBorder}`}>
-                                                        {rank}
-                                                    </div>
-                                                    <div>
-                                                        <h4 className="text-base font-black text-slate-800">Class {item.classNum}</h4>
-                                                        <p className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
-                                                            {item.uniqueStudentsCount} Active Achievers • {item.submissionsCount} Submissions
-                                                        </p>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center gap-5 md:w-64">
-                                                    <div className="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden hidden md:block">
-                                                        <div 
-                                                            className={`h-full rounded-full transition-all duration-1000 ${
-                                                                rank === 1 ? 'bg-gradient-to-r from-amber-400 to-amber-500' :
-                                                                rank === 2 ? 'bg-gradient-to-r from-slate-300 to-slate-400' :
-                                                                rank === 3 ? 'bg-gradient-to-r from-amber-600 to-amber-700' :
-                                                                'bg-gradient-to-r from-blue-400 to-blue-500'
-                                                            }`} 
-                                                            style={{ width: `${pointsPercent}%` }}
-                                                        ></div>
-                                                    </div>
-                                                    <div className="text-right shrink-0">
-                                                        <span className="text-lg font-black text-slate-800">{item.totalPoints}</span>
-                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">pts</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
+                    {/* Class ranking table */}
+                    <div className={`${sectionCls} overflow-hidden`}>
+                        <div className="px-4 py-3 border-b border-slate-200">
+                            <h2 className="text-sm font-semibold text-slate-900">Class ranking</h2>
                         </div>
-
-                        {/* Zehnuth Insights Card */}
-                        <div className="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-500 flex items-center justify-center">
-                                    <TrendingUp size={20} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-black text-slate-800">Insights</h3>
-                                    <p className="text-xs text-slate-400 font-bold">Important summaries & distribution rules.</p>
-                                </div>
+                        {classWiseData.length === 0 ? (
+                            <p className="px-4 py-10 text-center text-sm text-slate-500">No approved points for the selected months.</p>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full">
+                                    <thead className="bg-slate-50 border-b border-slate-200">
+                                        <tr>
+                                            <th className={`${thCls} w-16`}>Rank</th>
+                                            <th className={thCls}>Class</th>
+                                            <th className={`${thCls} text-right`}>Points</th>
+                                            <th className={`${thCls} text-right`}>Students</th>
+                                            <th className={`${thCls} text-right`}>Submissions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {classWiseData.map((item, index) => (
+                                            <tr key={item.classNum} className="hover:bg-slate-50">
+                                                <td className={`${tdCls} text-slate-500`}>{index + 1}</td>
+                                                <td className={`${tdCls} font-medium text-slate-900`}>Class {item.classNum}</td>
+                                                <td className={`${tdCls} text-right font-semibold text-slate-900`}>{item.totalPoints}</td>
+                                                <td className={`${tdCls} text-right`}>{item.uniqueStudentsCount}</td>
+                                                <td className={`${tdCls} text-right`}>{item.submissionsCount}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
                             </div>
-
-                            <div className="space-y-4">
-                                <div className="p-5 bg-gradient-to-br from-[#0A84C6]/5 to-[#0A84C6]/10 border border-[#0A84C6]/10 rounded-2xl space-y-3">
-                                    <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest">Active Filters</span>
-                                    <div className="text-sm font-bold text-slate-700 leading-relaxed">
-                                        Showing data for <span className="font-extrabold text-blue-600">{selectedMonths.length === 0 ? "All Months" : `${selectedMonths.length} Months selected`}</span>.
-                                    </div>
-                                    <div className="text-xs text-slate-500 font-bold leading-normal">
-                                        Aggregate details reflect approved student achievements registered on the portal under the Zehnuth guidelines.
-                                    </div>
-                                </div>
-
-                                <div className="p-5 border border-slate-100 rounded-2xl space-y-4">
-                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Points Allocation Info</span>
-                                    <div className="space-y-3">
-                                        <div className="flex gap-3 text-xs font-bold text-slate-600">
-                                            <div className="w-5 h-5 rounded bg-emerald-100 text-emerald-600 flex items-center justify-center text-[10px] shrink-0">✓</div>
-                                            <p>Approved points automatically boost class leaderboard positions.</p>
-                                        </div>
-                                        <div className="flex gap-3 text-xs font-bold text-slate-600">
-                                            <div className="w-5 h-5 rounded bg-emerald-100 text-emerald-600 flex items-center justify-center text-[10px] shrink-0">✓</div>
-                                            <p>Points from exam rankings, presentations, articles, and activities are aggregated.</p>
-                                        </div>
-                                        <div className="flex gap-3 text-xs font-bold text-slate-600">
-                                            <div className="w-5 h-5 rounded bg-emerald-100 text-emerald-600 flex items-center justify-center text-[10px] shrink-0">✓</div>
-                                            <p>Classes with highest points obtain Champion and Star badges at the end of academic semesters.</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
+                        )}
                     </div>
                 </div>
             )}
 
-            {/* ============================================================ */}
-            {/* VIEW 2: LEAVE REPORT ANALYTICS */}
-            {/* ============================================================ */}
+            {/* ============================ LEAVE ============================ */}
             {activeTab === 'leave' && (
-                <div className="space-y-8 animate-in fade-in duration-300">
-                    
-                    {/* View Header with Academic Year Session Selector & PDF Export */}
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm relative overflow-hidden">
-                        <div className="absolute right-0 top-0 w-48 h-48 bg-indigo-50 rounded-full blur-3xl opacity-60 -mr-12 -mt-12"></div>
-                        
-                        <div className="relative z-10 space-y-2">
-                            <div className="flex items-center gap-3 text-indigo-600 font-bold text-sm tracking-widest uppercase">
-                                <FileSpreadsheet size={18} className="animate-pulse" />
-                                <span>Leave Report Analytics</span>
-                            </div>
-                            <h2 className="text-2xl md:text-3xl font-black text-slate-800 tracking-tight">
-                                Session Leave Intelligence & Trends
-                            </h2>
-                            <p className="text-sm font-semibold text-slate-400">
-                                Analyze leave frequency, top 10 reasons, class-level patterns, and download complete reports.
-                            </p>
+                <div className="space-y-6">
+
+                    {/* Session selector + refresh */}
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                        <label className="block w-full sm:w-72">
+                            <span className="block text-xs font-medium text-slate-500 mb-1">Academic session</span>
+                            <select
+                                value={selectedYearId}
+                                onChange={(e) => handleYearChange(e.target.value)}
+                                className={inputCls}
+                            >
+                                <option value="all">All sessions</option>
+                                {academicYears.map(y => (
+                                    <option key={y._id} value={y._id}>
+                                        {y.name}{y.isActive ? ' (current)' : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <button onClick={handleRefreshLeaves} disabled={refreshingLeaves || leaveLoading} className={btnSecondary}>
+                            <RefreshCw size={16} className={refreshingLeaves || leaveLoading ? 'animate-spin' : ''} />
+                            Refresh
+                        </button>
+                    </div>
+
+                    {/* PDF reports */}
+                    <div className={sectionCls}>
+                        <div className="px-4 py-3 border-b border-slate-200">
+                            <h2 className="text-sm font-semibold text-slate-900">Download reports</h2>
                         </div>
-
-                        {/* Controls Toolbar: Session Dropdown + Export PDF + Refresh */}
-                        <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                            
-                            {/* Academic Year Session Switcher */}
-                            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-sm">
-                                <CalendarDays size={18} className="text-indigo-600 shrink-0" />
-                                <div className="flex flex-col">
-                                    <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">Academic Session</span>
-                                    <select
-                                        value={selectedYearId}
-                                        onChange={(e) => handleYearChange(e.target.value)}
-                                        className="bg-transparent font-black text-xs md:text-sm text-slate-800 focus:outline-none cursor-pointer pr-2"
-                                    >
-                                        <option value="all">All Academic Sessions</option>
-                                        {academicYears.map(y => (
-                                            <option key={y._id} value={y._id}>
-                                                {y.name} {y.isActive ? '(Active Session)' : ''}
-                                            </option>
-                                        ))}
-                                    </select>
+                        <div className="divide-y divide-slate-100">
+                            {[
+                                {
+                                    title: 'Leave summary',
+                                    desc: `Class-wise leaves and top 10 reasons for ${selectedYearName}.`,
+                                    onClick: handleExportPDF,
+                                    busy: exportingPdf,
+                                    disabled: exportingPdf || leaves.length === 0
+                                },
+                                {
+                                    title: 'Medical leave per student',
+                                    desc: 'Medical (Home) leaves for each student in the current session. Counts above 7 are marked red.',
+                                    onClick: handleExportMedicalPDF,
+                                    busy: exportingMedicalPdf,
+                                    disabled: exportingMedicalPdf || !hasActiveYear
+                                },
+                                {
+                                    title: 'Attendance sessions per class',
+                                    desc: 'Morning, afternoon and night sessions taken by each class in the current session.',
+                                    onClick: handleExportSessionsPDF,
+                                    busy: exportingSessionsPdf,
+                                    disabled: exportingSessionsPdf || !hasActiveYear
+                                }
+                            ].map(r => (
+                                <div key={r.title} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div>
+                                        <div className="text-sm font-medium text-slate-900">{r.title}</div>
+                                        <div className="text-sm text-slate-500">{r.desc}</div>
+                                    </div>
+                                    <button onClick={r.onClick} disabled={r.disabled} className={`${btnPrimary} shrink-0`}>
+                                        {r.busy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                                        {r.busy ? 'Generating…' : 'Download PDF'}
+                                    </button>
                                 </div>
-                            </div>
-
-                            {/* Export PDF Button */}
-                            <button
-                                onClick={handleExportPDF}
-                                disabled={exportingPdf || leaves.length === 0}
-                                className="flex items-center justify-center gap-2 px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-sm rounded-2xl transition-all shadow-md shadow-indigo-500/20 active:scale-95 shrink-0"
-                            >
-                                {exportingPdf ? (
-                                    <>
-                                        <Loader2 size={16} className="animate-spin" />
-                                        <span>Generating PDF...</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Download size={16} />
-                                        <span>Export PDF Report</span>
-                                    </>
-                                )}
-                            </button>
-
-                            {/* Refresh Button */}
-                            <button
-                                onClick={handleRefreshLeaves}
-                                disabled={refreshingLeaves || leaveLoading}
-                                className="flex items-center justify-center gap-2 px-4 py-3.5 bg-slate-50 hover:bg-slate-100 disabled:opacity-50 text-slate-600 font-bold text-sm rounded-2xl transition-all border border-slate-100 shadow-sm active:scale-95"
-                                title="Refresh Leave Records"
-                            >
-                                <RefreshCw size={16} className={refreshingLeaves || leaveLoading ? "animate-spin text-indigo-600" : ""} />
-                            </button>
-
+                            ))}
                         </div>
                     </div>
 
                     {leaveLoading ? (
-                        <div className="py-20 flex flex-col items-center justify-center space-y-4 bg-white rounded-[2rem] border border-slate-100">
-                            <Loader2 size={36} className="animate-spin text-indigo-600" />
-                            <div className="text-slate-500 font-bold text-sm">Loading session leave intelligence...</div>
+                        <div className={`${sectionCls} py-16 flex items-center justify-center gap-2 text-sm text-slate-500`}>
+                            <Loader2 size={16} className="animate-spin" />
+                            Loading leaves…
                         </div>
                     ) : (
                         <>
-                            {/* Leave Stats Summary Cards */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                                
-                                {/* Stat 1: Total Leaves */}
-                                <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-4 transition-transform hover:-translate-y-1 duration-300">
-                                    <div className="w-13 h-13 p-3.5 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
-                                        <FileSpreadsheet size={26} />
-                                    </div>
-                                    <div className="space-y-0.5">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Total Leaves</span>
-                                        <div className="text-2xl font-black text-slate-800">{leaveStatsSummary.totalLeaves}</div>
-                                        <div className="text-[11px] font-bold text-indigo-600">{leaveStatsSummary.uniqueStudentsCount} unique students</div>
-                                    </div>
-                                </div>
-
-                                {/* Stat 2: Class with Most Leaves */}
-                                <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-4 transition-transform hover:-translate-y-1 duration-300">
-                                    <div className="w-13 h-13 p-3.5 rounded-2xl bg-rose-50 flex items-center justify-center text-rose-500 shrink-0">
-                                        <BarChart3 size={26} />
-                                    </div>
-                                    <div className="space-y-0.5">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Top Leave-Taking Class</span>
-                                        <div className="text-2xl font-black text-slate-800">{leaveStatsSummary.topClass}</div>
-                                        <div className="text-[11px] font-bold text-rose-500">{leaveStatsSummary.topClassLeaves} recorded leaves</div>
-                                    </div>
-                                </div>
-
-                                {/* Stat 3: Primary Reason */}
-                                <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-4 transition-transform hover:-translate-y-1 duration-300">
-                                    <div className="w-13 h-13 p-3.5 rounded-2xl bg-amber-50 flex items-center justify-center text-amber-500 shrink-0">
-                                        <PieChart size={26} />
-                                    </div>
-                                    <div className="space-y-0.5">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Primary Reason</span>
-                                        <div className="text-lg font-black text-slate-800 truncate max-w-[150px]" title={leaveStatsSummary.topReason}>
-                                            {leaveStatsSummary.topReason}
-                                        </div>
-                                        <div className="text-[11px] font-bold text-amber-600">
-                                            {leaveStatsSummary.topReasonCount} times ({leaveStatsSummary.topReasonPct}%)
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Stat 4: Active vs Returned */}
-                                <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm flex items-center gap-4 transition-transform hover:-translate-y-1 duration-300">
-                                    <div className="w-13 h-13 p-3.5 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-500 shrink-0">
-                                        <UserCheck size={26} />
-                                    </div>
-                                    <div className="space-y-0.5">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Returned Status</span>
-                                        <div className="text-2xl font-black text-slate-800">{leaveStatsSummary.returnedCount}</div>
-                                        <div className="text-[11px] font-bold text-emerald-600">
-                                            {leaveStatsSummary.activeCount} currently on leave / late
-                                        </div>
-                                    </div>
-                                </div>
-
+                            {/* Summary */}
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 rounded-xl border border-slate-200 overflow-hidden">
+                                <Stat
+                                    label="Total leaves"
+                                    value={leaveStatsSummary.totalLeaves}
+                                    note={`${leaveStatsSummary.uniqueStudentsCount} students`}
+                                />
+                                <Stat
+                                    label="Most leaves"
+                                    value={leaveStatsSummary.topClass}
+                                    note={`${leaveStatsSummary.topClassLeaves} leaves`}
+                                />
+                                <Stat
+                                    label="Top reason"
+                                    value={leaveStatsSummary.topReason}
+                                    note={`${leaveStatsSummary.topReasonCount} (${leaveStatsSummary.topReasonPct}%)`}
+                                />
+                                <Stat
+                                    label="Returned"
+                                    value={leaveStatsSummary.returnedCount}
+                                    note={`${leaveStatsSummary.activeCount} on leave or late`}
+                                />
                             </div>
 
-                            {/* Class-wise Leave Distribution & Reasons Frequency Grid */}
-                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                                
-                                {/* 1. Class-wise Leave Distribution */}
-                                <div className="lg:col-span-2 bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-                                                <Layers size={20} />
-                                            </div>
-                                            <div>
-                                                <h3 className="text-lg font-black text-slate-800">Class-wise Leave Distribution</h3>
-                                                <p className="text-xs text-slate-400 font-bold">Sorted by total leave applications in {selectedYearName}.</p>
-                                            </div>
-                                        </div>
-                                        <span className="text-xs font-black text-indigo-600 bg-indigo-50 px-3 py-1 rounded-xl self-start sm:self-auto">
-                                            {classWiseLeaves.length} Classes Recorded
-                                        </span>
+                            <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+                                {/* Class-wise */}
+                                <div className={`${sectionCls} overflow-hidden lg:col-span-3`}>
+                                    <div className="px-4 py-3 border-b border-slate-200">
+                                        <h2 className="text-sm font-semibold text-slate-900">Leaves by class</h2>
                                     </div>
-
                                     {classWiseLeaves.length === 0 ? (
-                                        <div className="flex flex-col items-center justify-center py-16 text-center space-y-3">
-                                            <AlertCircle className="w-12 h-12 text-slate-300" />
-                                            <div className="text-slate-400 font-bold text-sm">No leave records found for {selectedYearName}.</div>
-                                        </div>
+                                        <p className="px-4 py-10 text-center text-sm text-slate-500">No leaves in {selectedYearName}.</p>
                                     ) : (
-                                        <div className="space-y-3.5">
-                                            {classWiseLeaves.map((c, index) => {
-                                                const rank = index + 1;
-                                                const pct = Math.round((c.totalLeaves / maxClassLeaves) * 100);
-
-                                                return (
-                                                    <div 
-                                                        key={c.classNum}
-                                                        className="p-4 md:p-5 border border-slate-100 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:bg-slate-50/60 hover:shadow-sm"
-                                                    >
-                                                        <div className="flex items-center gap-4">
-                                                            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 font-black text-sm flex items-center justify-center shrink-0 border border-slate-200">
-                                                                #{rank}
-                                                            </div>
-                                                            <div>
-                                                                <div className="flex items-center gap-2">
-                                                                    <h4 className="text-base font-black text-slate-800">Class {c.classNum}</h4>
-                                                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                                                                        {c.uniqueStudentsCount} students
-                                                                    </span>
-                                                                </div>
-                                                                <p className="text-xs text-slate-400 font-semibold mt-0.5">
-                                                                    Top Reason: <span className="text-slate-600 font-bold">{c.topReason}</span>
-                                                                </p>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Progress bar + Leave Count + Active badge */}
-                                                        <div className="flex items-center gap-4 md:w-72 justify-between md:justify-end">
-                                                            <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden hidden md:block">
-                                                                <div 
-                                                                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-indigo-600 transition-all duration-700" 
-                                                                    style={{ width: `${pct}%` }}
-                                                                ></div>
-                                                            </div>
-                                                            
-                                                            <div className="flex items-center gap-2.5 shrink-0">
-                                                                {c.statusCounts.active + c.statusCounts.late > 0 && (
-                                                                    <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-600 text-[10px] font-black border border-amber-100">
-                                                                        {c.statusCounts.active + c.statusCounts.late} Active
-                                                                    </span>
-                                                                )}
-                                                                <div className="text-right">
-                                                                    <span className="text-base font-black text-slate-800">{c.totalLeaves}</span>
-                                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider ml-1">leaves</span>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full">
+                                                <thead className="bg-slate-50 border-b border-slate-200">
+                                                    <tr>
+                                                        <th className={thCls}>Class</th>
+                                                        <th className={`${thCls} text-right`}>Leaves</th>
+                                                        <th className={`${thCls} text-right`}>Students</th>
+                                                        <th className={`${thCls} text-right`}>On leave</th>
+                                                        <th className={thCls}>Top reason</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {classWiseLeaves.map(c => (
+                                                        <tr key={c.classNum} className="hover:bg-slate-50">
+                                                            <td className={`${tdCls} font-medium text-slate-900`}>Class {c.classNum}</td>
+                                                            <td className={`${tdCls} text-right font-semibold text-slate-900`}>{c.totalLeaves}</td>
+                                                            <td className={`${tdCls} text-right`}>{c.uniqueStudentsCount}</td>
+                                                            <td className={`${tdCls} text-right`}>{c.statusCounts.active + c.statusCounts.late}</td>
+                                                            <td className={`${tdCls} text-slate-500`}>{c.topReason}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
                                         </div>
                                     )}
                                 </div>
 
-                                {/* 2. Most Frequent Leave Reasons (Top 10) */}
-                                <div className="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                                    <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center font-bold">
-                                                <PieChart size={20} />
-                                            </div>
-                                            <div>
-                                                <h3 className="text-lg font-black text-slate-800">Top 10 Leave Reasons</h3>
-                                                <p className="text-xs text-slate-400 font-bold">Most frequent reasons in session.</p>
-                                            </div>
-                                        </div>
-                                        <span className="text-[10px] font-black text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-100">
-                                            Top 10
-                                        </span>
+                                {/* Top reasons */}
+                                <div className={`${sectionCls} overflow-hidden lg:col-span-2`}>
+                                    <div className="px-4 py-3 border-b border-slate-200">
+                                        <h2 className="text-sm font-semibold text-slate-900">Top 10 reasons</h2>
                                     </div>
-
                                     {top10Reasons.length === 0 ? (
-                                        <div className="text-center py-10 text-sm font-semibold text-slate-400">
-                                            No reason analytics recorded.
-                                        </div>
+                                        <p className="px-4 py-10 text-center text-sm text-slate-500">No reasons recorded.</p>
                                     ) : (
-                                        <div className="space-y-3.5">
-                                            {top10Reasons.map((item, idx) => (
-                                                <div key={item.reason} className="space-y-1.5 p-3.5 rounded-2xl bg-slate-50/70 border border-slate-100">
-                                                    <div className="flex items-center justify-between text-xs font-black text-slate-800">
-                                                        <span className="flex items-center gap-2">
-                                                            <span className="w-5 h-5 rounded-md bg-white text-slate-500 flex items-center justify-center text-[10px] shadow-sm font-black">
-                                                                {idx + 1}
-                                                            </span>
-                                                            <span className="truncate max-w-[140px]" title={item.reason}>{item.reason}</span>
-                                                        </span>
-                                                        <span className="text-indigo-600 font-extrabold">{item.count} ({item.percentage}%)</span>
-                                                    </div>
-                                                    <div className="h-2 bg-white rounded-full overflow-hidden border border-slate-100">
-                                                        <div 
-                                                            className={`h-full rounded-full transition-all duration-700 ${
-                                                                idx === 0 ? 'bg-indigo-500' :
-                                                                idx === 1 ? 'bg-blue-500' :
-                                                                idx === 2 ? 'bg-amber-500' :
-                                                                'bg-slate-400'
-                                                            }`}
-                                                            style={{ width: `${item.percentage}%` }}
-                                                        ></div>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 font-semibold text-right">
-                                                        {item.uniqueStudents} unique student applicants
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {/* Info Highlight */}
-                                    <div className="p-4 bg-emerald-50/60 border border-emerald-100 rounded-2xl flex items-center gap-3">
-                                        <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-                                        <p className="text-xs font-bold text-emerald-800 leading-tight">
-                                            Export PDF generates an official concise dossier with class distributions and top 10 reasons.
-                                        </p>
-                                    </div>
-                                </div>
-
-                            </div>
-
-                            {/* Detailed Leave Records Explorer & Filter Table */}
-                            <div className="bg-white p-6 md:p-8 rounded-[2rem] border border-slate-100 shadow-sm space-y-6">
-                                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center font-bold">
-                                            <FileText size={20} />
-                                        </div>
-                                        <div>
-                                            <h3 className="text-lg font-black text-slate-800">Detailed Leave Records</h3>
-                                            <p className="text-xs text-slate-400 font-bold">Search, filter, and inspect student leave records.</p>
-                                        </div>
-                                    </div>
-                                    <div className="text-xs font-black text-slate-500">
-                                        Showing <span className="text-indigo-600 font-black">{filteredLeaves.length}</span> of {leaves.length} records
-                                    </div>
-                                </div>
-
-                                {/* Filters Toolbar */}
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                    {/* Search Bar */}
-                                    <div className="relative">
-                                        <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                                        <input
-                                            type="text"
-                                            value={leaveSearch}
-                                            onChange={(e) => setLeaveSearch(e.target.value)}
-                                            placeholder="Search name, ADNO, reason..."
-                                            className="w-full bg-slate-50 border border-slate-200/80 rounded-2xl pl-11 pr-4 py-3 text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
-                                        />
-                                    </div>
-
-                                    {/* Class Filter */}
-                                    <div className="relative">
-                                        <Filter size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                                        <select
-                                            value={classFilter}
-                                            onChange={(e) => setClassFilter(e.target.value)}
-                                            className="w-full bg-slate-50 border border-slate-200/80 rounded-2xl pl-11 pr-4 py-3 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all cursor-pointer"
-                                        >
-                                            <option value="all">All Classes</option>
-                                            {leaveClassesList.map(cls => (
-                                                <option key={cls} value={cls}>Class {cls}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    {/* Status Filter */}
-                                    <div className="relative">
-                                        <Clock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                                        <select
-                                            value={statusFilter}
-                                            onChange={(e) => setStatusFilter(e.target.value)}
-                                            className="w-full bg-slate-50 border border-slate-200/80 rounded-2xl pl-11 pr-4 py-3 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all cursor-pointer"
-                                        >
-                                            <option value="all">All Statuses</option>
-                                            <option value="returned">Returned</option>
-                                            <option value="active">Active</option>
-                                            <option value="late">Late</option>
-                                            <option value="scheduled">Scheduled</option>
-                                            <option value="pending">Pending</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                {/* Detailed Table */}
-                                {filteredLeaves.length === 0 ? (
-                                    <div className="py-14 text-center space-y-2">
-                                        <AlertCircle className="w-10 h-10 text-slate-300 mx-auto" />
-                                        <div className="text-slate-500 font-bold text-sm">No leave records match the filters.</div>
-                                    </div>
-                                ) : (
-                                    <div className="overflow-x-auto rounded-2xl border border-slate-100">
-                                        <table className="w-full text-left text-xs">
-                                            <thead>
-                                                <tr className="bg-slate-50/80 text-slate-500 font-black uppercase tracking-wider text-[10px] border-b border-slate-100">
-                                                    <th className="py-3.5 px-4">Student</th>
-                                                    <th className="py-3.5 px-4">Class</th>
-                                                    <th className="py-3.5 px-4">Reason</th>
-                                                    <th className="py-3.5 px-4">From Date & Time</th>
-                                                    <th className="py-3.5 px-4">To Date & Time</th>
-                                                    <th className="py-3.5 px-4 text-center">Status</th>
+                                        <table className="w-full">
+                                            <thead className="bg-slate-50 border-b border-slate-200">
+                                                <tr>
+                                                    <th className={thCls}>Reason</th>
+                                                    <th className={`${thCls} text-right`}>Count</th>
+                                                    <th className={`${thCls} text-right`}>Share</th>
                                                 </tr>
                                             </thead>
-                                            <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                                                {filteredLeaves.slice(0, 50).map((l) => {
+                                            <tbody className="divide-y divide-slate-100">
+                                                {top10Reasons.map(item => (
+                                                    <tr key={item.reason} className="hover:bg-slate-50">
+                                                        <td className={`${tdCls} text-slate-900`}>{item.reason}</td>
+                                                        <td className={`${tdCls} text-right font-semibold text-slate-900`}>{item.count}</td>
+                                                        <td className={`${tdCls} text-right text-slate-500`}>{item.percentage}%</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Leave records */}
+                            <div className={`${sectionCls} overflow-hidden`}>
+                                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
+                                    <h2 className="text-sm font-semibold text-slate-900">Leave records</h2>
+                                    <span className="text-sm text-slate-500">{filteredLeaves.length} of {leaves.length}</span>
+                                </div>
+
+                                <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 border-b border-slate-200">
+                                    <input
+                                        type="text"
+                                        value={leaveSearch}
+                                        onChange={(e) => setLeaveSearch(e.target.value)}
+                                        placeholder="Search name, AD No or reason"
+                                        className={inputCls}
+                                    />
+                                    <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className={inputCls}>
+                                        <option value="all">All classes</option>
+                                        {leaveClassesList.map(cls => (
+                                            <option key={cls} value={cls}>Class {cls}</option>
+                                        ))}
+                                    </select>
+                                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inputCls}>
+                                        <option value="all">All statuses</option>
+                                        <option value="returned">Returned</option>
+                                        <option value="active">Active</option>
+                                        <option value="late">Late</option>
+                                        <option value="scheduled">Scheduled</option>
+                                        <option value="pending">Pending</option>
+                                    </select>
+                                </div>
+
+                                {filteredLeaves.length === 0 ? (
+                                    <p className="px-4 py-10 text-center text-sm text-slate-500">No records match these filters.</p>
+                                ) : (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full">
+                                            <thead className="bg-slate-50 border-b border-slate-200">
+                                                <tr>
+                                                    <th className={thCls}>Student</th>
+                                                    <th className={thCls}>Class</th>
+                                                    <th className={thCls}>Reason</th>
+                                                    <th className={thCls}>From</th>
+                                                    <th className={thCls}>To</th>
+                                                    <th className={thCls}>Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {filteredLeaves.slice(0, 50).map(l => {
                                                     const st = l.studentId;
                                                     const name = st ? (st["SHORT NAME"] || st["FULL NAME"] || 'Student') : 'Unknown';
-                                                    const adno = st?.ADNO;
-                                                    const cls = st?.CLASS;
                                                     const stStatus = String(l.status || 'scheduled').toLowerCase();
-
-                                                    let badgeClass = 'bg-blue-50 text-blue-700 border-blue-100';
-                                                    if (stStatus === 'returned') badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
-                                                    else if (stStatus === 'active') badgeClass = 'bg-amber-50 text-amber-700 border-amber-200';
-                                                    else if (stStatus === 'late') badgeClass = 'bg-rose-50 text-rose-700 border-rose-200';
-
                                                     return (
-                                                        <tr key={l._id} className="hover:bg-slate-50/60 transition-colors">
-                                                            <td className="py-3 px-4">
-                                                                <div className="font-bold text-slate-800">{name}</div>
-                                                                <div className="text-[10px] text-slate-400 font-bold">ADNO: {adno || '-'}</div>
+                                                        <tr key={l._id} className="hover:bg-slate-50">
+                                                            <td className={tdCls}>
+                                                                <div className="font-medium text-slate-900">{name}</div>
+                                                                <div className="text-xs text-slate-500">AD No {st?.ADNO || '-'}</div>
                                                             </td>
-                                                            <td className="py-3 px-4 font-bold text-slate-800">
-                                                                Class {cls || '-'}
+                                                            <td className={tdCls}>{st?.CLASS ?? '-'}</td>
+                                                            <td className={tdCls}>
+                                                                {l.reason || '-'}
+                                                                {l.disease && <div className="text-xs text-slate-500">{l.disease}</div>}
                                                             </td>
-                                                            <td className="py-3 px-4">
-                                                                <span className="font-bold text-slate-700">{l.reason || '-'}</span>
-                                                                {l.disease && (
-                                                                    <div className="text-[10px] text-rose-500 font-semibold">{l.disease}</div>
-                                                                )}
+                                                            <td className={`${tdCls} whitespace-nowrap`}>
+                                                                {l.fromDate}
+                                                                {l.fromTime && <span className="text-slate-500"> · {l.fromTime}</span>}
                                                             </td>
-                                                            <td className="py-3 px-4 font-semibold text-slate-600">
-                                                                {l.fromDate} <span className="text-[10px] text-slate-400">({l.fromTime})</span>
+                                                            <td className={`${tdCls} whitespace-nowrap`}>
+                                                                {l.toDate || '-'}
+                                                                {l.toTime && <span className="text-slate-500"> · {l.toTime}</span>}
                                                             </td>
-                                                            <td className="py-3 px-4 font-semibold text-slate-600">
-                                                                {l.toDate || '-'} <span className="text-[10px] text-slate-400">({l.toTime || '-'})</span>
-                                                            </td>
-                                                            <td className="py-3 px-4 text-center">
-                                                                <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${badgeClass}`}>
+                                                            <td className={tdCls}>
+                                                                <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium capitalize ${statusStyles[stStatus] || statusStyles.scheduled}`}>
                                                                     {stStatus}
                                                                 </span>
                                                             </td>
@@ -1514,8 +1302,8 @@ export default function ControlsPage() {
                                             </tbody>
                                         </table>
                                         {filteredLeaves.length > 50 && (
-                                            <div className="p-3 text-center text-xs font-bold text-slate-400 bg-slate-50 border-t border-slate-100">
-                                                Showing top 50 records of {filteredLeaves.length}.
+                                            <div className="px-4 py-2.5 text-center text-sm text-slate-500 border-t border-slate-200">
+                                                Showing first 50 of {filteredLeaves.length}. Use the filters to narrow down.
                                             </div>
                                         )}
                                     </div>
@@ -1523,10 +1311,8 @@ export default function ControlsPage() {
                             </div>
                         </>
                     )}
-
                 </div>
             )}
-
         </div>
     );
 }

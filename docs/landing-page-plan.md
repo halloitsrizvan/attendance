@@ -1,4 +1,4 @@
-# Landing Page + Navbar Plan (sibaq-style theme, original content and graphics)
+  # Landing Page + Navbar Plan (sibaq-style theme, original content and graphics)
 
 Date: 2026-11-30
 

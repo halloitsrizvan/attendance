@@ -736,6 +736,47 @@ export default function AdminAchievements() {
         drawTable(['#', 'Mentor', 'Active Mentees', 'Points'], mentorRows, y + 4);
       }
 
+      // ---------- PAGE 6: Out of Campus Works ----------
+      const OUT_OF_CAMPUS = [
+        '1st Place (Out)', '2nd Place (Out)', '3rd Place (Out)', 'Participation (Out)',
+        'Paper presentation (State)', 'Paper presentation (National)', 'Paper presentation (International)',
+        'Keynote address', 'Khutba', 'Other presentations (Out)'
+      ];
+      const outItems = approved.filter(item => OUT_OF_CAMPUS.includes(item.activity));
+
+      doc.addPage();
+      drawPageHeader("Out of Campus Works", `Period: ${formattedStartStr} - ${formattedEndStr}`);
+
+      if (outItems.length === 0) {
+        doc.setFontSize(11);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(lightText[0], lightText[1], lightText[2]);
+        doc.text("No out of campus works recorded in this period.", 14, 50);
+      } else {
+        const outPoints = outItems.reduce((sum, i) => sum + (i.points || 0), 0);
+        const outStudents = new Set(outItems.map(sIdOf).filter(Boolean)).size;
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(textColor[0], textColor[1], textColor[2]);
+        doc.text(`${outItems.length} records  |  ${outPoints} points  |  ${outStudents} students`, 14, 44);
+
+        sectionTitle("Summary by Activity", 56);
+        const outActStats = {};
+        outItems.forEach(item => {
+          const act = item.activity;
+          if (!outActStats[act]) outActStats[act] = { count: 0, points: 0, students: new Set() };
+          outActStats[act].count += 1;
+          outActStats[act].points += item.points || 0;
+          const id = sIdOf(item);
+          if (id) outActStats[act].students.add(id);
+        });
+        drawTable(
+          ['Activity', 'Records', 'Students', 'Points'],
+          OUT_OF_CAMPUS.filter(a => outActStats[a]).map(a => [a, outActStats[a].count, outActStats[a].students.size, outActStats[a].points]),
+          60
+        );
+      }
+
       doc.save(`Zehnuth_Analysis_Report_${startDateInput || 'Period'}_to_${endDateInput || new Date().toISOString().split('T')[0]}.pdf`);
       setIsPdfModalOpen(false);
     } catch (err) {
