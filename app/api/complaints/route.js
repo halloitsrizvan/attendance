@@ -67,7 +67,7 @@ export async function PATCH(req) {
   try {
     await dbConnect();
     const viewer = await complaintViewer(req);
-    if (viewer.isStudent) throw complaintError('Only class teachers and super admins can review complaints', 403);
+    if (!viewer.isAdmin) throw complaintError('Only super admins can review complaints', 403);
     const { id, status, adminRemark } = await req.json();
     if (!mongoose.Types.ObjectId.isValid(id)) throw complaintError('Invalid complaint ID', 400);
     if (!['Pending', 'Resolved', 'Rejected'].includes(status)) throw complaintError('Invalid complaint status', 400);

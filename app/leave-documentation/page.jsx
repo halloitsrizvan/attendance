@@ -5,7 +5,7 @@ import Header from '@/components/Header/Header';
 import AuthGuard from '@/components/auth/AuthGuard';
 import { FileCheck2, Search, RefreshCw, Check, FileText, ArrowUpRight, X } from 'lucide-react';
 import styles from './Documentation.module.css';
-const CLASS_ROLES = ['class_teacher'];
+const DOCUMENTATION_ROLES = ['super_admin'];
 const dateLabel = value => value ? new Date(value.length === 10 ? value + 'T12:00:00+05:30' : value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : ''; 
 
 const auth = () => ({ headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } });
@@ -81,7 +81,7 @@ export default function ClassLeaveDocumentation() {
         setNotice(completed + ' of ' + targets.length + ' leaves documented.');
         if (completed !== targets.length) setError('Some leaves could not be documented. Refresh and review the remaining records before trying again.');
     }
-    return <AuthGuard roles={CLASS_ROLES}><Header /><main className={styles.page}>
+    return <AuthGuard roles={DOCUMENTATION_ROLES}><Header /><main className={styles.page}>
         <section className={styles.hero}>
             <div className={styles.heroTop}><span className={styles.classBadge}>Class {classNumber || '-'}</span><button className={styles.refresh} onClick={load} disabled={loading || busy !== null} aria-label="Refresh leave documentation"><RefreshCw size={18} className={loading ? styles.spin : ''} /></button></div>
             <div className={styles.heroBody}><div><h1>Leave<br />documentation</h1><p>Review and verify your class leaves.</p></div><div className={styles.heroIcon}><FileCheck2 size={44} strokeWidth={1.5} /></div></div>

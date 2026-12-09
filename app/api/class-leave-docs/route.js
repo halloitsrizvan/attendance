@@ -4,14 +4,13 @@ import dbConnect from '@/lib/mongodb';
 import Leave from '@/models/leaveModel';
 import Student from '@/models/studentsModel';
 import { complaintViewer } from '@/utils/complaintAuth';
-import { hasAssignedTeacherRole } from '@/lib/teacherPermissions.mjs';
 import { getActiveAcademicYearId } from '@/lib/getActiveAcademicYear';
 
 async function classScope(req) {
     await dbConnect();
     const viewer = await complaintViewer(req);
-    if (viewer.isStudent || !hasAssignedTeacherRole(viewer.account, 'class_teacher') || !(Number(viewer.account.classNum) > 0)) {
-        throw Object.assign(new Error('Only assigned class teachers can access this page.'), { status: 403 });
+    if (!viewer.isAdmin || !(Number(viewer.account.classNum) > 0)) {
+        throw Object.assign(new Error('Only super admins with an assigned class can access this page.'), { status: 403 });
     }
     const students = await Student.find({ CLASS: Number(viewer.account.classNum) }).select({ 'FULL NAME': 1, 'SHORT NAME': 1, ADNO: 1, SL: 1 }).sort({ SL: 1, 'FULL NAME': 1 }).lean();
     const query = { studentId: { $in: students.map(student => student._id) } };

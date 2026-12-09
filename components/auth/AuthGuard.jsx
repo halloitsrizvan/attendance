@@ -14,7 +14,10 @@ const ADMIN_PAGES = [
     '/students-management',
     '/teachers-management',
     '/minus-report',
-    '/admin-complaints'
+    '/admin-complaints',
+    '/complaints',
+    '/leave-docs',
+    '/leave-documentation'
 ];
 
 export default function AuthGuard({ children, roles = EMPTY_ROLES }) {

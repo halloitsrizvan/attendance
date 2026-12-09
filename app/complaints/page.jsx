@@ -7,6 +7,7 @@ import { API_PORT } from '../../Constants';
 import { complaintMatchesClass } from '@/lib/complaintRouting.mjs';
 import { useNavigationRouter } from '@/components/navigation/NavigationProvider';
 import { teacherSignInPath } from '@/lib/teacherSession.mjs';
+import AuthGuard from '@/components/auth/AuthGuard';
 import styles from './ComplaintsFeedback.module.css';
 
 const complaintAuth = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
@@ -538,4 +539,6 @@ const ComplaintsPage = () => {
   );
 };
 
-export default ComplaintsPage;
+export default function RestrictedComplaintsPage() {
+  return <AuthGuard roles={["super_admin"]}><ComplaintsPage /></AuthGuard>;
+}

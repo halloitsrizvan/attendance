@@ -1,0 +1,115 @@
+.page :global(.font-black) {
+  font-weight: 600 !important;
+}
+
+.page :global(.font-bold) {
+  font-weight: 500 !important;
+}
+
+@media (max-width: 639px) {
+  .page :global(.rounded-\[2\.5rem\]),
+  .page :global(.rounded-\[2rem\]) {
+    border-radius: 1.25rem;
+  }
+
+  .tabs > button {
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    font-size: 0.7rem;
+    line-height: 1.25;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .filters select,
+  .bulkActions > * {
+    width: 100%;
+  }
+
+  .commonTable,
+  .standardTable,
+  .commonTable tbody,
+  .standardTable tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .commonTable thead,
+  .standardTable thead {
+    display: none;
+  }
+
+  .commonTable tr,
+  .standardTable tr {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+    margin: 0.75rem;
+    padding: 1rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+  }
+
+  .commonTable td,
+  .standardTable td {
+    display: block;
+    width: 100%;
+    padding: 0 !important;
+    text-align: left !important;
+  }
+
+  .commonTable td > div,
+  .standardTable td > div {
+    align-items: flex-start;
+  }
+
+  .commonTable td:last-child,
+  .standardTable td:last-child {
+    padding-top: 0.75rem !important;
+    border-top: 1px solid #f1f5f9;
+  }
+
+  .commonTable td:last-child > div,
+  .standardTable td:last-child > div {
+    align-items: stretch;
+  }
+
+  .commonTable td:last-child button,
+  .standardTable td:last-child button {
+    width: 100%;
+    min-height: 40px;
+  }
+
+  .commonTable td:first-child {
+    position: absolute;
+    width: auto;
+    margin-top: 0.65rem;
+    right: 1.75rem;
+  }
+
+  .commonTable td:nth-child(2) {
+    padding-right: 2.5rem !important;
+  }
+
+  .standardTable tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .standardTable td:nth-child(1),
+  .standardTable td:nth-child(2),
+  .standardTable td:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+
+  .standardTable td:nth-child(3) {
+    grid-column: 1;
+  }
+
+  .standardTable td:nth-child(4) {
+    grid-column: 2;
+    align-self: start;
+    justify-self: end;
+  }
+}

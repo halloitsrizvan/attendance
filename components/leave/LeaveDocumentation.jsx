@@ -7,9 +7,10 @@ import { API_PORT } from '@/Constants';
 import { 
     FileText, CheckCircle, Clock, ExternalLink, 
     Search, Filter, Loader2, Calendar, ShieldCheck, 
-    RefreshCw, Layers, Stethoscope, Sparkles, Check, XCircle, Users,
+    Layers, Stethoscope, Sparkles, Check, XCircle, Users,
     CheckSquare, Square, AlertCircle, UserCheck, ArrowRight
 } from 'lucide-react';
+import styles from './LeaveDocumentation.module.css';
 
 /**
  * Filter helper to extract medical documents only.
@@ -80,22 +81,25 @@ export const getAllDocs = (leaves = [], academicYearId = null) => {
 };
 
 const LeaveDocumentation = ({ defaultTab = 'all' }) => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const today = new Date();
+    const todayStr = today.toISOString().split('T')[0];
+    const currentMonthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
 
     // Standard Leave Docs state (for all, medical, program tabs)
     const [allLeaves, setAllLeaves] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [activeTab, setActiveTab] = useState(defaultTab); // 'all', 'medical', 'program', 'common'
-    const [filterStatus, setFilterStatus] = useState('all'); // 'all', 'pending', 'approved'
+    const [filterStatus, setFilterStatus] = useState('pending'); // 'all', 'pending', 'approved'
     const [filterClass, setFilterClass] = useState('');
     const [academicYear, setAcademicYear] = useState('');
     const [academicYearId, setAcademicYearId] = useState('');
     const [actionLoading, setActionLoading] = useState({});
 
     // Common Leave Documentation state (new feature in common tab)
-    const [commonFromDate, setCommonFromDate] = useState(todayStr);
+    const [commonFromDate, setCommonFromDate] = useState(currentMonthStart);
     const [commonToDate, setCommonToDate] = useState(todayStr);
+    const [quickDatePreset, setQuickDatePreset] = useState('month');
     const [availableClasses, setAvailableClasses] = useState([]);
     const [selectedClasses, setSelectedClasses] = useState(new Set());
     const [commonLeaves, setCommonLeaves] = useState([]);
@@ -227,6 +231,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
     };
 
     const setQuickDate = (type) => {
+        setQuickDatePreset(type);
         const today = new Date();
         const todayS = today.toISOString().split('T')[0];
         if (type === 'today') {
@@ -483,37 +488,26 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
     }, [commonLeaves, commonSearchTerm]);
 
     return (
-        <div className="min-h-screen bg-[#f8fafc]">
+        <div className={`${styles.page} min-h-screen bg-[#f8fafc]`}>
             <Header />
             
-            <main className="pt-24 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6">
+            <main className="pt-20 sm:pt-24 pb-10 sm:pb-16 px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-4 sm:space-y-6">
                 {/* Page Header */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
                     <div className="flex items-center gap-3">
                         <div className="w-12 h-12 bg-gradient-to-tr from-sky-600 to-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-sky-500/20">
                             <ShieldCheck size={26} />
                         </div>
                         <div>
-                            <h1 className="text-3xl sm:text-4xl font-black text-slate-800 tracking-tight uppercase italic">
+                            <h1 className="text-2xl sm:text-4xl font-semibold text-slate-800 tracking-tight">
                                 Leave Documentation
                             </h1>
-                            <p className="text-slate-400 font-bold uppercase text-[11px] tracking-widest mt-1">
+                            <p className="text-slate-500 font-normal text-xs mt-1">
                                 Unified Verification for Medical & Program Documents
                             </p>
                         </div>
                     </div>
 
-                    {/* Refresh / Status indicator */}
-                    <div className="flex items-center gap-3 flex-wrap">
-                        <button
-                            onClick={activeTab === 'common' ? handleFetchCommonLeaves : fetchStandardLeaves}
-                            disabled={loading || commonLoading}
-                            className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-xs font-bold text-slate-700 flex items-center gap-2 shadow-sm hover:bg-slate-50 transition-all cursor-pointer"
-                        >
-                            <RefreshCw size={15} className={(loading || commonLoading) ? "animate-spin" : ""} />
-                            <span>Refresh</span>
-                        </button>
-                    </div>
                 </div>
 
                 {/* Feedback Toast */}
@@ -537,7 +531,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                 <div className="bg-white rounded-3xl p-4 sm:p-6 shadow-sm border border-slate-100 space-y-4">
                     <div className="flex flex-col lg:flex-row items-center justify-between gap-4">
                         {/* Scope Tabs */}
-                        <div className="flex items-center p-1.5 bg-slate-100/80 rounded-2xl w-full lg:w-auto flex-wrap gap-1">
+                        <div className={`${styles.tabs} grid grid-cols-2 lg:flex items-center p-1.5 bg-slate-100/80 rounded-2xl w-full lg:w-auto gap-1`}>
                             <button
                                 onClick={() => setActiveTab('all')}
                                 className={`flex-1 lg:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
@@ -583,7 +577,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
 
                         {/* Status & Single Class Filters (Only in standard tabs) */}
                         {activeTab !== 'common' && (
-                            <div className="flex items-center gap-2 w-full lg:w-auto justify-end">
+                            <div className={`${styles.filters} grid grid-cols-1 sm:grid-cols-2 gap-2 w-full lg:w-auto`}>
                                 <select
                                     value={filterStatus}
                                     onChange={e => setFilterStatus(e.target.value)}
@@ -642,46 +636,46 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                         <h3 className="text-base font-black text-slate-800 uppercase tracking-tight">
                                             Common Leave Documentation
                                         </h3>
-                                        <p className="text-[11px] font-bold text-slate-400">
+                                        {/* <p className="text-[11px] font-bold text-slate-400">
                                             Select date range and target classes to fetch leave documents and mark them documented
-                                        </p>
+                                        </p> */}
                                     </div>
                                 </div>
 
                                 {/* Quick Date Presets */}
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                    <button
+                                    {/* <button
                                         type="button"
                                         onClick={() => setQuickDate('yesterday')}
-                                        className="px-2.5 py-1.5 bg-slate-50 hover:bg-amber-50 hover:border-amber-200 border border-slate-200 rounded-xl text-[10px] font-bold text-slate-600 hover:text-amber-800 transition-all cursor-pointer"
+                                        className={`px-2.5 py-1.5 border rounded-xl text-[10px] transition-all cursor-pointer ${quickDatePreset === 'yesterday' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-200'}`}
                                     >
                                         Yesterday
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setQuickDate('today')}
-                                        className="px-2.5 py-1.5 bg-amber-500 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-amber-600 transition-all shadow-sm shadow-amber-500/20 cursor-pointer"
+                                        className={`px-2.5 py-1.5 border rounded-xl text-[10px] transition-all cursor-pointer ${quickDatePreset === 'today' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-200'}`}
                                     >
                                         Today
-                                    </button>
+                                    </button> */}
                                     <button
                                         type="button"
                                         onClick={() => setQuickDate('last7')}
-                                        className="px-2.5 py-1.5 bg-slate-50 hover:bg-amber-50 hover:border-amber-200 border border-slate-200 rounded-xl text-[10px] font-bold text-slate-600 hover:text-amber-800 transition-all cursor-pointer"
+                                        className={`px-2.5 py-1.5 border rounded-xl text-[10px] transition-all cursor-pointer ${quickDatePreset === 'last7' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-200'}`}
                                     >
                                         Last 7 Days
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setQuickDate('month')}
-                                        className="px-2.5 py-1.5 bg-slate-50 hover:bg-amber-50 hover:border-amber-200 border border-slate-200 rounded-xl text-[10px] font-bold text-slate-600 hover:text-amber-800 transition-all cursor-pointer"
+                                        className={`px-2.5 py-1.5 border rounded-xl text-[10px] transition-all cursor-pointer ${quickDatePreset === 'month' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-200'}`}
                                     >
                                         This Month
                                     </button>
                                 </div>
                             </div>
 
-                            {/* Date Inputs & Fetch Button */}
+                            {/* Date Inputs */}
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                                 <div className="md:col-span-4 space-y-1.5">
                                     <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 flex items-center gap-1.5">
@@ -690,7 +684,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                     <input
                                         type="date"
                                         value={commonFromDate}
-                                        onChange={(e) => setCommonFromDate(e.target.value)}
+                                        onChange={(e) => { setCommonFromDate(e.target.value); setQuickDatePreset(null); }}
                                         className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:border-amber-500 focus:bg-white transition-all shadow-sm"
                                     />
                                 </div>
@@ -702,30 +696,11 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                     <input
                                         type="date"
                                         value={commonToDate}
-                                        onChange={(e) => setCommonToDate(e.target.value)}
+                                        onChange={(e) => { setCommonToDate(e.target.value); setQuickDatePreset(null); }}
                                         className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:border-amber-500 focus:bg-white transition-all shadow-sm"
                                     />
                                 </div>
 
-                                <div className="md:col-span-4">
-                                    <button
-                                        onClick={handleFetchCommonLeaves}
-                                        disabled={commonLoading || selectedClasses.size === 0}
-                                        className="w-full py-2.5 px-5 bg-slate-900 hover:bg-amber-600 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-slate-200 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                                    >
-                                        {commonLoading ? (
-                                            <>
-                                                <Loader2 size={16} className="animate-spin" />
-                                                <span>Fetching Leave Docs...</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Search size={16} />
-                                                <span>Fetch Leave Documents</span>
-                                            </>
-                                        )}
-                                    </button>
-                                </div>
                             </div>
 
                             {/* Multi-Class Selector Section */}
@@ -782,6 +757,24 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                         );
                                     })}
                                 </div>
+
+                                <button
+                                    onClick={handleFetchCommonLeaves}
+                                    disabled={commonLoading || selectedClasses.size === 0}
+                                    className="w-full sm:w-auto sm:ml-auto py-2.5 px-5 bg-slate-900 hover:bg-amber-600 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-slate-200 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                                >
+                                    {commonLoading ? (
+                                        <>
+                                            <Loader2 size={16} className="animate-spin" />
+                                            <span>Fetching Leave Docs...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Search size={16} />
+                                            <span>Fetch Leave Documents</span>
+                                        </>
+                                    )}
+                                </button>
                             </div>
                         </div>
 
@@ -789,8 +782,8 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                         {commonHasFetched && (
                             <div className="bg-white rounded-[2.5rem] shadow-xl shadow-slate-200/50 border border-slate-100 overflow-hidden space-y-4">
                                 {/* Bulk Action Toolbar */}
-                                <div className="p-6 pb-2 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-slate-100">
-                                    <div className="flex items-center gap-3">
+                                <div className="p-4 sm:p-6 pb-3 flex flex-col gap-3 border-b border-slate-100">
+                                    <div className="flex items-center justify-between gap-2 w-full">
                                         <button
                                             onClick={selectedLeaveIds.size === filteredCommonLeaves.length ? handleDeselectAllLeaves : handleSelectAllLeaves}
                                             className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700 bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 cursor-pointer transition-all"
@@ -802,32 +795,26 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                             )}
                                             <span>Select All ({selectedLeaveIds.size})</span>
                                         </button>
-                                        <span className="text-xs font-bold text-slate-400">
-                                            {filteredCommonLeaves.length} document(s) fetched
-                                        </span>
-                                    </div>
-
-                                    {/* Search in results & Bulk Action Buttons */}
-                                    <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto">
-                                        <div className="relative flex-1 sm:w-48">
-                                            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                                            <input
-                                                type="text"
-                                                placeholder="Search results..."
-                                                value={commonSearchTerm}
-                                                onChange={(e) => setCommonSearchTerm(e.target.value)}
-                                                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-amber-500"
-                                            />
-                                        </div>
-
                                         <button
                                             onClick={() => handleBulkMarkDocumented('all_docs')}
                                             disabled={bulkUpdating || selectedLeaveIds.size === 0}
-                                            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
+                                            className="px-3 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
                                         >
                                             <UserCheck size={14} />
                                             <span>Mark as Documented</span>
                                         </button>
+                                    </div>
+
+                                    {/* Search in results */}
+                                    <div className="relative w-full">
+                                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                        <input
+                                            type="text"
+                                            placeholder="Search results..."
+                                            value={commonSearchTerm}
+                                            onChange={(e) => setCommonSearchTerm(e.target.value)}
+                                            className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-amber-500"
+                                        />
 
                                         {/* <button
                                             onClick={() => handleBulkMarkDocumented('medical')}
@@ -866,7 +853,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                     </div>
                                 ) : filteredCommonLeaves.length > 0 ? (
                                     <div className="overflow-x-auto">
-                                        <table className="w-full border-collapse">
+                                        <table className={`${styles.commonTable} w-full border-collapse`}>
                                             <thead>
                                                 <tr className="bg-slate-50/70 border-b border-slate-100">
                                                     <th className="px-6 py-4 text-left w-12">
@@ -895,13 +882,27 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                                         : 'Program';
 
                                                     return (
-                                                        <tr key={leave._id} className={`hover:bg-slate-50/60 transition-colors ${isSelected ? 'bg-amber-50/20' : ''}`}>
+                                                        <tr
+                                                            key={leave._id}
+                                                            role="checkbox"
+                                                            aria-checked={isSelected}
+                                                            tabIndex={0}
+                                                            onClick={(event) => {
+                                                                if (event.target.closest('a, button')) return;
+                                                                toggleSelectLeave(leave._id);
+                                                            }}
+                                                            onKeyDown={(event) => {
+                                                                if (event.target.closest('a, button')) return;
+                                                                if (event.key === 'Enter' || event.key === ' ') {
+                                                                    event.preventDefault();
+                                                                    toggleSelectLeave(leave._id);
+                                                                }
+                                                            }}
+                                                            className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${isSelected ? 'bg-amber-50/40' : ''}`}
+                                                        >
                                                             {/* Checkbox */}
                                                             <td className="px-6 py-4">
-                                                                <div 
-                                                                    onClick={() => toggleSelectLeave(leave._id)}
-                                                                    className="cursor-pointer text-slate-400 hover:text-amber-600 inline-flex items-center"
-                                                                >
+                                                                <div className="text-slate-400 hover:text-amber-600 inline-flex items-center">
                                                                     {isSelected ? (
                                                                         <CheckSquare size={17} className="text-amber-600" />
                                                                     ) : (
@@ -1078,7 +1079,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                             </div>
                         ) : standardFilteredList.length > 0 ? (
                             <div className="overflow-x-auto">
-                                <table className="w-full border-collapse">
+                                <table className={`${styles.standardTable} w-full border-collapse`}>
                                     <thead>
                                         <tr className="bg-slate-50/70 border-b border-slate-100">
                                             <th className="px-6 py-5 text-left text-[10px] font-black text-slate-400 uppercase tracking-widest">Student</th>
@@ -1158,7 +1159,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                                     </td>
 
                                                     {/* Type */}
-                                                    <td className="px-6 py-5">
+                                                    {/* <td className="px-6 py-5">
                                                         <div className="flex flex-col gap-1.5">
                                                             {hasMedical && (
                                                                 <div className="flex items-center gap-1.5">
@@ -1177,7 +1178,7 @@ const LeaveDocumentation = ({ defaultTab = 'all' }) => {
                                                                 </div>
                                                             )}
                                                         </div>
-                                                    </td>
+                                                    </td> */}
 
                                                     {/* Document Links */}
                                                     <td className="px-6 py-5">

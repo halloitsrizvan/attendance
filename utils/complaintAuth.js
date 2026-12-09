@@ -24,8 +24,5 @@ export async function complaintViewer(req) {
 export async function complaintScope(viewer) {
   if (viewer.isStudent) return { studentId: viewer.account._id };
   if (viewer.isAdmin) return {};
-  const classNum = Number(viewer.account.classNum);
-  if (!Number.isFinite(classNum) || classNum <= 0) return { studentId: { $in: [] } };
-  const students = await Student.find({ CLASS: classNum }).select('_id').lean();
-  return { studentId: { $in: students.map(student => student._id) } };
+  throw complaintError('Only super admins can access attendance complaints', 403);
 }
