@@ -80,6 +80,7 @@ export default function AdminAchievements() {
 
   // PDF Report Date Modal State
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+  const [isRewardsModalOpen, setIsRewardsModalOpen] = useState(false);
   const [pdfStartDate, setPdfStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30); // Default to 30 days ago
@@ -264,6 +265,12 @@ export default function AdminAchievements() {
   // Approved items and metrics
   const approvedItems = useMemo(() => pointsData.filter(p => p.status === 'approved'), [pointsData]);
 
+  const rewardStudents = useMemo(() => {
+    return Object.values(studentBalances)
+      .filter(balance => balance.totalPoints > 200 && balance.student)
+      .sort((a, b) => b.totalPoints - a.totalPoints);
+  }, [studentBalances]);
+
   const metrics = useMemo(() => {
     const totalApprovedPoints = approvedItems.reduce((sum, p) => sum + (p.points || 0), 0);
     const uniqueStudents = new Set(approvedItems.map(p => p.studentId?._id).filter(Boolean)).size;
@@ -311,6 +318,45 @@ export default function AdminAchievements() {
       achievementCount: 0,
       mentorName: null
     };
+  };
+
+  const downloadRewardsPDF = () => {
+    if (rewardStudents.length === 0) return;
+
+    const doc = new jsPDF();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.setTextColor(30, 41, 59);
+    doc.text('ZEHNUTH Rewards', 14, 18);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Students with more than 200 points', 14, 25);
+    doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 31);
+
+    autoTable(doc, {
+      startY: 38,
+      head: [['Rank', 'Student', 'Class', 'Points']],
+      body: rewardStudents.map((balance, index) => {
+        const student = balance.student || {};
+        return [
+          index + 1,
+          student['SHORT NAME'] || student['FULL NAME'] || 'Unknown Student',
+          student.CLASS || '-',
+          balance.totalPoints.toLocaleString()
+        ];
+      }),
+      theme: 'grid',
+      headStyles: { fillColor: [245, 158, 11], textColor: [255, 255, 255] },
+      styles: { fontSize: 9, cellPadding: 3 },
+      columnStyles: {
+        0: { cellWidth: 18, halign: 'center' },
+        3: { cellWidth: 28, halign: 'right', fontStyle: 'bold' }
+      }
+    });
+
+    doc.save(`zehnuth-rewards-${new Date().toISOString().split('T')[0]}.pdf`);
   };
 
   const generatePDFReport = async (startDateInput = pdfStartDate, endDateInput = pdfEndDate) => {
@@ -851,6 +897,14 @@ export default function AdminAchievements() {
             >
               <Download size={14} />
               <span>PDF Report</span>
+            </button>
+
+            <button
+              onClick={() => setIsRewardsModalOpen(true)}
+              className="bg-amber-500 hover:bg-amber-600 text-white px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all active:scale-95 shadow-md shadow-amber-100 flex items-center justify-center gap-1.5"
+            >
+              <Award size={14} />
+              <span>Rewards</span>
             </button>
 
 
@@ -1443,6 +1497,109 @@ export default function AdminAchievements() {
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* Rewards Eligible Students Popup Modal */}
+      {isRewardsModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+          <div
+            className="absolute inset-0 bg-slate-900/70 backdrop-blur-sm animate-in fade-in duration-300"
+            onClick={() => setIsRewardsModalOpen(false)}
+          ></div>
+          <div className="relative bg-white max-w-lg w-full rounded-2xl sm:rounded-[2.5rem] shadow-2xl overflow-hidden animate-in zoom-in slide-in-from-bottom-6 duration-300">
+            <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <Award size={20} />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-800 uppercase italic leading-tight">
+                    Rewards
+                  </h3>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">
+                    Students with more than 200 points
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsRewardsModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full transition-all"
+                aria-label="Close rewards popup"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="max-h-[60vh] overflow-y-auto bg-slate-50/50 p-3 sm:p-4">
+              {loadingBalances ? (
+                <div className="py-12 flex flex-col items-center justify-center text-slate-400">
+                  <Loader2 size={24} className="animate-spin text-amber-500 mb-3" />
+                  <p className="text-[10px] font-black uppercase tracking-wider">Loading student points...</p>
+                </div>
+              ) : rewardStudents.length > 0 ? (
+                <div className="space-y-2">
+                  {rewardStudents.map((balance, index) => {
+                    const student = balance.student;
+                    const studentName = student?.["SHORT NAME"] || student?.["FULL NAME"] || 'Unknown Student';
+                    return (
+                      <div
+                        key={student?._id || index}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-white p-3.5 shadow-sm"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xs font-black shrink-0">
+                            {index + 1}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-black text-slate-800 uppercase italic truncate">{studentName}</p>
+                            <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                              {student?.CLASS || 'Class not available'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-100 px-3 py-1.5 text-amber-600 shrink-0">
+                          <Star size={12} fill="currentColor" />
+                          <span className="text-xs font-black">{balance.totalPoints.toLocaleString()} pts</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-12 text-center">
+                  <Award size={28} className="mx-auto mb-3 text-slate-300" />
+                  <p className="text-xs font-black uppercase italic text-slate-600">No eligible students</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-1">
+                    No student currently has more than 200 points.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-slate-100 flex items-center justify-between bg-white">
+              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                {rewardStudents.length} eligible {rewardStudents.length === 1 ? 'student' : 'students'}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={downloadRewardsPDF}
+                  disabled={rewardStudents.length === 0}
+                  className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-black uppercase text-[10px] tracking-widest transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                  title="Download rewards PDF"
+                >
+                  <Download size={14} />
+                  <span className="hidden sm:inline">PDF</span>
+                </button>
+                <button
+                  onClick={() => setIsRewardsModalOpen(false)}
+                  className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black uppercase text-[10px] tracking-widest transition-all active:scale-95"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

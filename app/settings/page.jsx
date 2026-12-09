@@ -11,6 +11,11 @@ const getSafeLocalStorage = () => typeof window !== 'undefined' ? localStorage :
 
 const getDefaultTemplate = () => ({
     name: '',
+    permittedLeaves: {
+        secondary: '6',
+        seniorSecondary: '7',
+        degree: '8'
+    },
     multipliers: {
         Morning: { true: '1/3', false: '1/3', late: '0', active: true },
         Afternoon: { true: '1/3', false: '1/3', late: '0', active: true },
@@ -198,6 +203,11 @@ export default function SettingsPage() {
                 }
             });
         }
+        tpl.permittedLeaves = {
+            secondary: String(tpl.permittedLeaves?.secondary ?? 6),
+            seniorSecondary: String(tpl.permittedLeaves?.seniorSecondary ?? 7),
+            degree: String(tpl.permittedLeaves?.degree ?? 8)
+        };
         setNewTemplate(tpl);
         const formEl = document.getElementById('template-form');
         if (formEl) {
@@ -791,6 +801,36 @@ export default function SettingsPage() {
                                 </div>
                             </div>
 
+                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Total Permitted Leave</h4>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    {[
+                                        { key: 'secondary', label: 'Secondary', classes: 'Classes 1–5' },
+                                        { key: 'seniorSecondary', label: 'Senior Secondary', classes: 'Classes 6–7' },
+                                        { key: 'degree', label: 'Degree', classes: 'Classes 8–10' }
+                                    ].map(group => (
+                                        <label key={group.key} className="block">
+                                            <span className="block text-[10px] font-black text-slate-600 uppercase tracking-wider">{group.label}</span>
+                                            <span className="block text-[9px] font-bold text-slate-400 mt-1 mb-2">{group.classes}</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="1"
+                                                value={newTemplate.permittedLeaves?.[group.key] ?? ''}
+                                                onChange={(e) => setNewTemplate(prev => ({
+                                                    ...prev,
+                                                    permittedLeaves: {
+                                                        ...prev.permittedLeaves,
+                                                        [group.key]: e.target.value
+                                                    }
+                                                }))}
+                                                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-sky-400"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+
                             <div className="flex gap-4">
                                 <button
                                     type="submit"
@@ -821,6 +861,9 @@ export default function SettingsPage() {
                                             <span className="text-sm font-black text-slate-700">{tpl.name}</span>
                                             <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-1">
                                                 Active: {Object.entries(tpl.multipliers).filter(([k, v]) => v.active && k !== 'Minus').map(([k]) => k).join(', ')}
+                                            </p>
+                                            <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-1">
+                                                Permitted leave: Secondary {tpl.permittedLeaves?.secondary ?? 6}, Senior Secondary {tpl.permittedLeaves?.seniorSecondary ?? 7}, Degree {tpl.permittedLeaves?.degree ?? 8}
                                             </p>
                                         </div>
                                         <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">

@@ -52,6 +52,11 @@ function AdvancedReport() {
     Minus: { active: true },
     Weekend: { true: '1/6', false: '1/6', late: '0', active: true }
   });
+  const [permittedLeaves, setPermittedLeaves] = useState({
+    secondary: '6',
+    seniorSecondary: '7',
+    degree: '8'
+  });
 
   const [savedTemplates, setSavedTemplates] = useState([]);
 
@@ -463,9 +468,9 @@ function AdvancedReport() {
     const c = parseInt(student.class, 10);
     let permitted = 0;
     if (!isNaN(c)) {
-      if (c >= 1 && c <= 5) permitted = 6;
-      else if (c === 6 || c === 7) permitted = 7;
-      else if (c >= 8 && c <= 10) permitted = 8;
+      if (c >= 1 && c <= 5) permitted = Math.max(0, Number(permittedLeaves.secondary) || 0);
+      else if (c === 6 || c === 7) permitted = Math.max(0, Number(permittedLeaves.seniorSecondary) || 0);
+      else if (c >= 8 && c <= 10) permitted = Math.max(0, Number(permittedLeaves.degree) || 0);
     }
 
     const minus = multipliers['Minus']?.active ? (student.totalManualMinus || 0) : 0;
@@ -513,7 +518,7 @@ function AdvancedReport() {
     }
     
     return mappedData;
-  }, [data, multipliers, classNumber]);
+  }, [data, multipliers, permittedLeaves, classNumber]);
 
   const handleDownloadExcel = () => {
     const formatExcelNum = (num) => {
@@ -706,6 +711,11 @@ function AdvancedReport() {
                         });
                         return next;
                       });
+                      setPermittedLeaves({
+                        secondary: String(tpl.permittedLeaves?.secondary ?? 6),
+                        seniorSecondary: String(tpl.permittedLeaves?.seniorSecondary ?? 7),
+                        degree: String(tpl.permittedLeaves?.degree ?? 8)
+                      });
                     }}
                     className="px-3 py-1.5 bg-white border border-slate-200 shadow-sm text-xs font-bold text-slate-600 rounded-xl hover:bg-slate-50 hover:text-emerald-600 transition-colors active:scale-95 cursor-pointer"
                   >
@@ -716,17 +726,16 @@ function AdvancedReport() {
             </div>
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 overflow-x-auto">
               <div className="min-w-[750px]">
-                <div className="grid grid-cols-[160px_1fr_1.2fr_1.2fr] gap-4 mb-3 px-2 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100 pb-3">
+                <div className="grid grid-cols-[160px_1fr_1.2fr] gap-4 mb-3 px-2 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100 pb-3">
                   <div>Time / Session</div>
                   <div>Absence Minus Count</div>
                   <div>Additional Minus for Unapproved Absence</div>
-                  <div>Additional Minus for Late</div>
                 </div>
                 <div className="space-y-3">
                   {['Morning', 'Afternoon', 'Night', 'Period', 'Jamath', 'Quiraath', 'Minus', 'Weekend'].map(time => {
                     if (time === 'Minus') {
                       return (
-                        <div key={time} className={`grid grid-cols-[160px_1fr_1.2fr_1.2fr] gap-4 items-center transition-opacity ${!multipliers[time]?.active ? 'opacity-50 grayscale' : ''}`}>
+                        <div key={time} className={`grid grid-cols-[160px_1fr_1.2fr] gap-4 items-center transition-opacity ${!multipliers[time]?.active ? 'opacity-50 grayscale' : ''}`}>
                           <label className="flex items-center gap-2 text-xs font-black text-slate-600 uppercase tracking-wider px-2 cursor-pointer">
                             <input
                               type="checkbox"
@@ -736,14 +745,14 @@ function AdvancedReport() {
                             />
                              Minus
                           </label>
-                          <div className="col-span-3 text-xs text-slate-400 font-bold italic px-3 py-2 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                          <div className="col-span-2 text-xs text-slate-400 font-bold italic px-3 py-2 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
                             Include manually logged minus points.
                           </div>
                         </div>
                       );
                     }
                     return (
-                      <div key={time} className={`grid grid-cols-[160px_1fr_1.2fr_1.2fr] gap-4 items-center transition-opacity ${!multipliers[time]?.active ? 'opacity-50 grayscale' : ''}`}>
+                      <div key={time} className={`grid grid-cols-[160px_1fr_1.2fr] gap-4 items-center transition-opacity ${!multipliers[time]?.active ? 'opacity-50 grayscale' : ''}`}>
                         <label className="flex items-center gap-2 text-xs font-bold text-slate-600 uppercase tracking-wider px-2 cursor-pointer">
                           <input
                             type="checkbox"
@@ -775,20 +784,34 @@ function AdvancedReport() {
                             className={`w-full border border-slate-100 rounded-xl pl-8 pr-3 py-2 text-sm font-bold text-slate-700 focus:border-rose-400 outline-none transition-colors ${!multipliers[time]?.active ? 'bg-slate-100 text-slate-400' : 'bg-slate-50'}`}
                           />
                         </div>
-                        <div className="relative">
-                          <MinusIcon size={14} className={`absolute left-3 top-1/2 -translate-y-1/2 ${!multipliers[time]?.active ? 'text-slate-400' : 'text-amber-500'}`} />
-                          <input
-                            type="text"
-                            placeholder="0"
-                            disabled={!multipliers[time]?.active}
-                            value={multipliers[time]?.late ?? ''}
-                            onChange={e => handleMultiplierChange(time, 'late', e.target.value)}
-                            className={`w-full border border-slate-100 rounded-xl pl-8 pr-3 py-2 text-sm font-bold text-slate-700 focus:border-amber-400 outline-none transition-colors ${!multipliers[time]?.active ? 'bg-slate-100 text-slate-400' : 'bg-slate-50'}`}
-                          />
-                        </div>
                       </div>
                     );
                   })}
+                </div>
+                <div className="mt-5 pt-5 border-t border-slate-100">
+                  <div className="mb-3 text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">
+                    Total Permitted Leave
+                  </div>
+                  <div className="grid grid-cols-3 gap-4 px-2">
+                    {[
+                      { key: 'secondary', label: 'Secondary', classes: 'Classes 1–5' },
+                      { key: 'seniorSecondary', label: 'Senior Secondary', classes: 'Classes 6–7' },
+                      { key: 'degree', label: 'Degree', classes: 'Classes 8–10' }
+                    ].map(group => (
+                      <label key={group.key} className="block">
+                        <span className="block text-[10px] font-black text-slate-600 uppercase tracking-wider mb-1">{group.label}</span>
+                        <span className="block text-[9px] font-bold text-slate-400 mb-2">{group.classes}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={permittedLeaves[group.key]}
+                          onChange={e => setPermittedLeaves(prev => ({ ...prev, [group.key]: e.target.value }))}
+                          className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 outline-none focus:border-blue-400"
+                        />
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

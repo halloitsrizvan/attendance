@@ -8,6 +8,8 @@ import WelcomeBanner from '@/components/StudentPortal/WelcomeBanner';
 import MetricCard from '@/components/StudentPortal/MetricCard';
 import PortalSkeleton from '@/components/StudentPortal/PortalSkeleton';
 
+const STUDENT_MINUS_START_DATE = '2026-11-30';
+
 export default function DashboardPage() {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
@@ -120,7 +122,7 @@ export default function DashboardPage() {
                     axios.get(`${API_PORT}/leave?ad=${ad}`),
                     axios.get(`${API_PORT}/minus?ad=${ad}`),
                     axios.get(`${API_PORT}/zehnuth/points?studentId=${sid}`),
-                    axios.get(`${API_PORT}/report/minus-advanced?ad=${ad}`)
+                    axios.get(`${API_PORT}/report/minus-advanced?ad=${ad}&fromDate=${STUDENT_MINUS_START_DATE}`)
                 ]);
 
                 if (results[0].status === 'fulfilled') setAttendanceData(results[0].value.data || []);
@@ -211,7 +213,7 @@ export default function DashboardPage() {
 
         // Resolve "Normal" Template Multipliers from Settings or Defaults (matching /report)
         const normalTemplate = savedTemplates.find(t => t.name?.trim().toLowerCase() === 'normal');
-        const multipliers = normalTemplate?.multipliers || {
+        const templateMultipliers = normalTemplate?.multipliers || {
             Morning: { true: '1', false: '1', late: '0', active: true },
             Afternoon: { true: '1', false: '1', late: '0', active: true },
             Night: { true: '1', false: '1', late: '0', active: true },
@@ -220,6 +222,16 @@ export default function DashboardPage() {
             Quiraath: { true: '1', false: '1', late: '0', active: true },
             Minus: { active: true },
             Weekend: { true: '1/6', false: '1/6', late: '0', active: true }
+        };
+        const multipliers = {
+            ...templateMultipliers,
+            Weekend: {
+                ...templateMultipliers.Weekend,
+                true: '0',
+                false: '0',
+                late: '0',
+                active: true
+            }
         };
 
         let calculatedDeduction = null;
