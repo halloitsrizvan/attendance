@@ -54,6 +54,8 @@ export default function SettingsPage() {
     const [templateLoading, setTemplateLoading] = useState(false);
     const [editingIndex, setEditingIndex] = useState(null);
     const [newTemplate, setNewTemplate] = useState(getDefaultTemplate());
+    const [srfRate, setSrfRate] = useState('100');
+    const [savingSrfRate, setSavingSrfRate] = useState(false);
 
     const fetchAcademicYears = async () => {
         try {
@@ -137,8 +139,32 @@ export default function SettingsPage() {
             if (res.data && res.data.deduction_templates) {
                 setTemplates(res.data.deduction_templates);
             }
+            setSrfRate(String(res.data?.srf_rate_per_minus ?? 100));
         } catch (error) {
             console.error("Failed to fetch settings:", error);
+        }
+    };
+
+    const handleSaveSrfRate = async (e) => {
+        e.preventDefault();
+        const rate = Number(srfRate);
+        if (!Number.isFinite(rate) || rate <= 0) {
+            setStatus({ type: 'error', message: 'Enter a valid SRF amount greater than zero' });
+            return;
+        }
+        setSavingSrfRate(true);
+        try {
+            await axios.post(`${API_PORT}/settings`, {
+                key: 'srf_rate_per_minus',
+                value: rate
+            });
+            setSrfRate(String(rate));
+            setStatus({ type: 'success', message: 'SRF amount updated successfully' });
+            setTimeout(() => setStatus(null), 3000);
+        } catch (error) {
+            setStatus({ type: 'error', message: 'Failed to update SRF amount' });
+        } finally {
+            setSavingSrfRate(false);
         }
     };
 
@@ -673,6 +699,39 @@ export default function SettingsPage() {
                                 )}
                             </div>
                         </div>
+                    </div>
+
+                    {/* SRF Rate Configuration */}
+                    <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-100">
+                        <div className="mb-6">
+                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 px-1">SRF Amount</h3>
+                            <p className="text-[11px] font-bold text-slate-400 uppercase leading-relaxed px-1">
+                                Set the cash amount charged for each payable minus.
+                            </p>
+                        </div>
+                        <form onSubmit={handleSaveSrfRate} className="flex flex-col sm:flex-row gap-4">
+                            <label className="relative flex-1">
+                                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-black text-emerald-600">₹</span>
+                                <input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={srfRate}
+                                    onChange={(e) => setSrfRate(e.target.value)}
+                                    placeholder="100"
+                                    className="w-full bg-slate-50 border-2 border-slate-50 rounded-2xl py-4 pl-9 pr-4 text-sm font-bold text-slate-700 focus:border-emerald-400 focus:bg-white outline-none transition-all"
+                                    required
+                                />
+                            </label>
+                            <button
+                                type="submit"
+                                disabled={savingSrfRate || !srfRate || Number(srfRate) <= 0}
+                                className="px-8 py-4 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-widest rounded-2xl shadow-xl shadow-emerald-600/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                            >
+                                {savingSrfRate ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle size={16} />}
+                                Save SRF Amount
+                            </button>
+                        </form>
                     </div>
 
                     {/* Deduction Multipliers Templates Manager */}

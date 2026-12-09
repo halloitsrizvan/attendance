@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
+import Link from 'next/link';
 import {
   Calendar,
   Users,
@@ -20,7 +21,9 @@ import {
   Filter,
   ArrowRight,
   ShieldCheck,
-  Check
+  Check,
+  CreditCard,
+  Loader2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
@@ -59,6 +62,13 @@ function AdvancedReport() {
   });
 
   const [savedTemplates, setSavedTemplates] = useState([]);
+  const [srfSettlements, setSrfSettlements] = useState({});
+  const [srfRate, setSrfRate] = useState(100);
+  const [showSrfModal, setShowSrfModal] = useState(false);
+  const [srfSearch, setSrfSearch] = useState('');
+  const [selectedSrfStudent, setSelectedSrfStudent] = useState(null);
+  const [payingSrf, setPayingSrf] = useState(false);
+  const [srfMessage, setSrfMessage] = useState(null);
 
   const handleMultiplierChange = (time, type, value) => {
     setMultipliers(prev => ({
@@ -296,7 +306,20 @@ function AdvancedReport() {
       setError('');
       const params = new URLSearchParams({ fromDate, toDate, class: classNumber });
       const res = await axios.get(`/api/report/minus-advanced?${params.toString()}`);
-      setData(res.data.results || []);
+      const results = res.data.results || [];
+      setData(results);
+
+      if (results.length > 0) {
+        const settlementRes = await axios.get('/api/srf-settlements');
+        const settlementMap = {};
+        (settlementRes.data?.settlements || []).forEach(settlement => {
+          settlementMap[String(settlement.studentId)] = settlement;
+        });
+        setSrfSettlements(settlementMap);
+        setSrfRate(Number(settlementRes.data?.ratePerMinus) || 100);
+      } else {
+        setSrfSettlements({});
+      }
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     } finally {
@@ -475,12 +498,18 @@ function AdvancedReport() {
 
     const minus = multipliers['Minus']?.active ? (student.totalManualMinus || 0) : 0;
     const totalAbsence = leave_MAN + punishment_MAN + punishment_PJQ + minus;
-    const netAbsence = totalAbsence - documentedLeaveMinus;
-    // NEW FORMULA
+    const rawNetAbsence = Math.max(0, totalAbsence - documentedLeaveMinus);
+    const rawOverBy = Math.max(0, rawNetAbsence - permitted);
+    const settlement = srfSettlements[String(student._id)];
+    const settledMinus = settlement?.settledMinus || 0;
+    const otherDocumentedLeave = documentedOgeaLeaveMinus + settledMinus;
+    const totalDocumentedLeave = documentedLeaveMinus + settledMinus;
+    const netAbsence = Math.max(0, totalAbsence - totalDocumentedLeave);
     const overBy = Math.max(0, netAbsence - permitted);
     
     return {
   sl: student.SL,
+  studentId: student._id,
   adno: student.ad,
   name: student.nameOfStd,
   class: student.class,
@@ -492,12 +521,16 @@ function AdvancedReport() {
   minus,
   totalAbsence,
   medicalLeave: documentedMedicalLeaveMinus,
-  ogeaLeave: documentedOgeaLeaveMinus,
-  documentedLeave: documentedLeaveMinus,
+  ogeaLeave: otherDocumentedLeave,
+  documentedLeave: totalDocumentedLeave,
+  rawNetAbsence,
   netAbsence,
   zehnuthPoints: student.totalZehnuthPoints || 0,
+  rawOverBy,
+  settledMinus,
+  srfSettlement: settlement || null,
   overBy,
-  srfAmount: overBy * 100
+  srfAmount: overBy * srfRate
 };
 }; 
   // Re-calculate data if multipliers change even without fetching
@@ -518,7 +551,45 @@ function AdvancedReport() {
     }
     
     return mappedData;
-  }, [data, multipliers, permittedLeaves, classNumber]);
+  }, [data, multipliers, permittedLeaves, classNumber, srfSettlements, srfRate]);
+
+  const filteredSrfStudents = useMemo(() => {
+    const query = srfSearch.trim().toLowerCase();
+    if (!query) return reportData;
+    return reportData.filter(row =>
+      String(row.name || '').toLowerCase().includes(query) ||
+      String(row.adno || '').toLowerCase().includes(query)
+    );
+  }, [reportData, srfSearch]);
+
+  const handleSrfPayment = async () => {
+    if (!selectedSrfStudent || selectedSrfStudent.overBy <= 0 || payingSrf) return;
+    setPayingSrf(true);
+    setSrfMessage(null);
+    try {
+      let recordedBy = null;
+      try {
+        const teacher = JSON.parse(localStorage.getItem('teacher') || 'null');
+        recordedBy = teacher?._id || teacher?.id || null;
+      } catch (_) {}
+
+      const res = await axios.post('/api/srf-settlements', {
+        studentId: selectedSrfStudent.studentId,
+        settledMinus: selectedSrfStudent.overBy,
+        recordedBy
+      });
+      setSrfSettlements(prev => ({
+        ...prev,
+        [String(selectedSrfStudent.studentId)]: res.data
+      }));
+      setSelectedSrfStudent(null);
+      setSrfMessage({ type: 'success', text: `SRF payment of ₹${Number(res.data.amount).toFixed(2)} recorded successfully.` });
+    } catch (err) {
+      setSrfMessage({ type: 'error', text: err.response?.data?.error || 'Failed to record SRF payment' });
+    } finally {
+      setPayingSrf(false);
+    }
+  };
 
   const handleDownloadExcel = () => {
     const formatExcelNum = (num) => {
@@ -945,6 +1016,139 @@ function AdvancedReport() {
       </div>
 
       {/* Discrepancies Popup Modal */}
+      {reportData.length > 0 && (
+        <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowSrfModal(true);
+              setSrfMessage(null);
+            }}
+            className="flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-xs font-black uppercase tracking-widest text-white shadow-2xl shadow-emerald-600/30 transition-all hover:bg-emerald-700 active:scale-95"
+          >
+            <CreditCard size={18} /> SRF
+          </button>
+          <Link
+            href="/leave-docs"
+            aria-label="Open leave documents"
+            title="Leave Documents"
+            className="flex items-center justify-center rounded-2xl bg-indigo-600 p-3.5 text-white shadow-2xl shadow-indigo-600/30 transition-all hover:bg-indigo-700 active:scale-95"
+          >
+            <FileText size={18} />
+          </Link>
+        </div>
+      )}
+
+      {showSrfModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm" onClick={() => setShowSrfModal(false)}>
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl" onClick={event => event.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-slate-100 p-5 sm:p-6">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+                  <CreditCard size={22} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-800">SRF Settlement</h3>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">₹{srfRate} for each payable minus</p>
+                </div>
+              </div>
+              <button onClick={() => setShowSrfModal(false)} className="rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-100 bg-slate-50/70 p-4 sm:p-5">
+              <div className="relative">
+                <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={srfSearch}
+                  onChange={event => {
+                    setSrfSearch(event.target.value);
+                    setSelectedSrfStudent(null);
+                    setSrfMessage(null);
+                  }}
+                  placeholder="Search student name or admission number"
+                  className="w-full rounded-2xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-sm font-bold text-slate-700 outline-none focus:border-emerald-500"
+                  autoFocus
+                />
+              </div>
+              {srfMessage && (
+                <div className={`mt-3 rounded-xl border px-4 py-3 text-xs font-bold ${srfMessage.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+                  {srfMessage.text}
+                </div>
+              )}
+            </div>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_280px]">
+              <div className="max-h-[55vh] overflow-y-auto border-b border-slate-100 p-3 md:border-b-0 md:border-r">
+                {filteredSrfStudents.length > 0 ? filteredSrfStudents.map(row => (
+                  <button
+                    key={row.studentId}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSrfStudent(row);
+                      setSrfMessage(null);
+                    }}
+                    className={`mb-2 flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition-all ${selectedSrfStudent?.studentId === row.studentId ? 'border-emerald-300 bg-emerald-50' : 'border-slate-100 bg-white hover:border-slate-200 hover:bg-slate-50'}`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-black text-slate-800">{row.name}</p>
+                      <p className="mt-1 text-[10px] font-bold text-slate-400">AD {row.adno} · Class {row.class}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className={`text-xs font-black ${row.srfSettlement ? 'text-emerald-600' : row.overBy > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                        {row.srfSettlement ? 'PAID' : `${formatNum(row.overBy)} minus`}
+                      </p>
+                      {row.srfSettlement && <p className="mt-1 text-[9px] font-bold text-slate-400">₹{Number(row.srfSettlement.amount).toFixed(2)}</p>}
+                    </div>
+                  </button>
+                )) : (
+                  <div className="py-12 text-center text-xs font-bold text-slate-400">No students found in this report.</div>
+                )}
+              </div>
+
+              <div className="bg-slate-50/60 p-5">
+                {selectedSrfStudent ? (
+                  <div className="space-y-4">
+                    <div>
+                      <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Selected Student</p>
+                      <p className="mt-1 text-sm font-black text-slate-800">{selectedSrfStudent.name}</p>
+                      <p className="mt-1 text-[10px] font-bold text-slate-400">AD {selectedSrfStudent.adno} · Class {selectedSrfStudent.class}</p>
+                    </div>
+                    <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+                      <div className="flex justify-between text-slate-500"><span>Payable minus</span><strong className="text-slate-800">{formatNum(selectedSrfStudent.overBy)}</strong></div>
+                      <div className="flex justify-between text-slate-500"><span>Rate</span><strong className="text-slate-800">₹{srfRate}</strong></div>
+                      <div className="border-t border-slate-100 pt-2 flex justify-between text-slate-600"><span className="font-black">Total amount</span><strong className="text-lg text-emerald-600">₹{(selectedSrfStudent.overBy * srfRate).toFixed(2)}</strong></div>
+                    </div>
+                    {selectedSrfStudent.srfSettlement ? (
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center text-xs font-black text-emerald-700">
+                        SRF paid for this academic year
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSrfPayment}
+                        disabled={payingSrf || selectedSrfStudent.overBy <= 0}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-black uppercase tracking-widest text-white transition-all hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {payingSrf ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
+                        {selectedSrfStudent.overBy > 0 ? `Pay ₹${(selectedSrfStudent.overBy * srfRate).toFixed(2)}` : 'No payment due'}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex h-full min-h-40 flex-col items-center justify-center text-center text-slate-400">
+                    <CreditCard size={28} className="mb-3 text-slate-300" />
+                    <p className="text-xs font-black uppercase tracking-wider">Select a student</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showDiscrepancyModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-200">
           <div 
