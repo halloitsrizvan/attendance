@@ -37,6 +37,7 @@ export default function ControlsPage() {
     const [classFilter, setClassFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     const [exportingPdf, setExportingPdf] = useState(false);
+    const [exportingLeaveDaysPdf, setExportingLeaveDaysPdf] = useState(false);
     const [exportingMedicalPdf, setExportingMedicalPdf] = useState(false);
     const [exportingSessionsPdf, setExportingSessionsPdf] = useState(false);
 
@@ -664,6 +665,200 @@ export default function ControlsPage() {
     };
 
     // ----------------------------------------------------
+    // LEAVE DAYS BY REASON PDF (leave records only)
+    // ----------------------------------------------------
+    const LEAVE_DAY_REASON_COLUMNS = ['Medical', 'Marriage', 'OGEA', 'Official', 'External Edu', 'Custom'];
+
+    const getLeaveReasonCategory = (reason) => {
+        const normalized = String(reason || '').trim().toLowerCase();
+        if (
+            normalized.includes('medical') ||
+            normalized.includes('room') ||
+            normalized.includes('hospital')
+        ) return 'Medical';
+        if (normalized.includes('marriage')) return 'Marriage';
+        if (normalized.includes('ogea')) return 'OGEA';
+        if (normalized.includes('official')) return 'Official';
+        if (normalized.includes('external edu') || normalized.includes('external education')) return 'External Edu';
+        return 'Custom';
+    };
+
+    const getLeaveDurationHours = (leave) => {
+        if (!leave?.fromDate || !leave?.fromTime) return 0;
+        const start = new Date(`${leave.fromDate}T${leave.fromTime}`);
+        let end = null;
+
+        // A scheduled end takes priority. If it is absent, use the actual return time.
+        if (leave.toTime) {
+            end = new Date(`${leave.toDate || leave.fromDate}T${leave.toTime}`);
+        } else if (leave.returnedAt) {
+            end = new Date(leave.returnedAt);
+        }
+
+        if (!end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
+
+        let excludedMilliseconds = 0;
+        const dayCursor = new Date(start);
+        dayCursor.setDate(dayCursor.getDate() - 1);
+        dayCursor.setHours(0, 0, 0, 0);
+
+        // Do not count the recurring weekly break from Thursday 4:30 PM
+        // through Friday 6:30 PM. Deduct only the portion that overlaps.
+        while (dayCursor < end) {
+            if (dayCursor.getDay() === 4) {
+                const breakStart = new Date(dayCursor);
+                breakStart.setHours(16, 30, 0, 0);
+                const breakEnd = new Date(dayCursor);
+                breakEnd.setDate(breakEnd.getDate() + 1);
+                breakEnd.setHours(18, 30, 0, 0);
+
+                const overlapStart = Math.max(start.getTime(), breakStart.getTime());
+                const overlapEnd = Math.min(end.getTime(), breakEnd.getTime());
+                if (overlapEnd > overlapStart) excludedMilliseconds += overlapEnd - overlapStart;
+            }
+            dayCursor.setDate(dayCursor.getDate() + 1);
+        }
+
+        const countedMilliseconds = (end.getTime() - start.getTime()) - excludedMilliseconds;
+        return Math.max(0, countedMilliseconds / (1000 * 60 * 60));
+    };
+
+    const formatLeaveDays = (hours) => {
+        const days = (Number(hours) || 0) / 24;
+        const roundedHalfDays = Math.round((days + Number.EPSILON) * 2) / 2;
+        const wholeDays = Math.floor(roundedHalfDays);
+        const hasHalfDay = roundedHalfDays - wholeDays === 0.5;
+
+        if (!hasHalfDay) return String(wholeDays);
+        return wholeDays > 0 ? `${wholeDays} 1/2` : '1/2';
+    };
+
+    const handleExportLeaveDaysPDF = () => {
+        try {
+            setExportingLeaveDaysPdf(true);
+
+            const students = new Map();
+            leaves.forEach((leave) => {
+                const st = leave.studentId;
+                if (!st) return;
+                const hours = getLeaveDurationHours(leave);
+                if (hours <= 0) return;
+
+                const key = String(st._id || `${st.ADNO || ''}-${st.CLASS || ''}-${st['FULL NAME'] || ''}`);
+                if (!students.has(key)) {
+                    students.set(key, {
+                        classNum: st.CLASS ?? '-',
+                        sl: Number(st.SL) || 0,
+                        adno: st.ADNO ?? '-',
+                        name: st['FULL NAME'] || st['SHORT NAME'] || '-',
+                        hours: Object.fromEntries(LEAVE_DAY_REASON_COLUMNS.map(reason => [reason, 0])),
+                        totalHours: 0
+                    });
+                }
+
+                const row = students.get(key);
+                const category = getLeaveReasonCategory(leave.reason);
+                row.hours[category] += hours;
+                row.totalHours += hours;
+            });
+
+            const byClass = {};
+            [...students.values()]
+                .sort((a, b) => {
+                    const classDiff = (Number(a.classNum) || 0) - (Number(b.classNum) || 0);
+                    if (classDiff !== 0) return classDiff;
+                    if (a.sl !== b.sl) return a.sl - b.sl;
+                    return String(a.name).localeCompare(String(b.name));
+                })
+                .forEach((row) => {
+                    const cls = String(row.classNum);
+                    if (!byClass[cls]) byClass[cls] = [];
+                    byClass[cls].push(row);
+                });
+
+            const classKeys = Object.keys(byClass).sort((a, b) => (Number(a) || 0) - (Number(b) || 0));
+            if (classKeys.length === 0) {
+                alert('No leave records with a valid start and end time were found.');
+                return;
+            }
+
+            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const generatedOn = `${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+            classKeys.forEach((cls, classIndex) => {
+                if (classIndex > 0) doc.addPage();
+                const classStudents = byClass[cls];
+                const totals = Object.fromEntries(LEAVE_DAY_REASON_COLUMNS.map(reason => [reason, 0]));
+                classStudents.forEach((studentRow) => {
+                    LEAVE_DAY_REASON_COLUMNS.forEach(reason => { totals[reason] += studentRow.hours[reason]; });
+                });
+                const activeReasonColumns = LEAVE_DAY_REASON_COLUMNS.filter(reason => totals[reason] > 0);
+                const classTotalHours = classStudents.reduce((sum, studentRow) => sum + studentRow.totalHours, 0);
+
+                const rows = classStudents.map((studentRow, index) => {
+                    return [
+                        index + 1,
+                        studentRow.adno,
+                        studentRow.name,
+                        ...activeReasonColumns.map(reason => formatLeaveDays(studentRow.hours[reason])),
+                        formatLeaveDays(studentRow.totalHours)
+                    ];
+                });
+
+                doc.setFillColor(10, 132, 198);
+                doc.rect(0, 0, 297, 26, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(15);
+                doc.setTextColor(255, 255, 255);
+                doc.text(`LEAVE DAYS BY REASON - CLASS ${cls}`, 14, 12);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(9);
+                doc.setTextColor(225, 240, 255);
+                doc.text(`Academic Session: ${selectedYearName}   |   Generated On: ${generatedOn}`, 14, 19);
+
+                autoTable(doc, {
+                    startY: 31,
+                    head: [['#', 'AD No', 'Student Name', ...activeReasonColumns, 'Total Days']],
+                    body: rows,
+                    foot: [[
+                        '', '', `Class ${cls} Total`,
+                        ...activeReasonColumns.map(reason => formatLeaveDays(totals[reason])),
+                        formatLeaveDays(classTotalHours)
+                    ]],
+                    theme: 'grid',
+                    headStyles: { fillColor: [10, 132, 198], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5, halign: 'center' },
+                    bodyStyles: { fontSize: 7.5, textColor: [51, 65, 85], halign: 'right' },
+                    footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 7.5, halign: 'right' },
+                    columnStyles: {
+                        0: { cellWidth: 9, halign: 'center' },
+                        1: { cellWidth: 18, halign: 'center' },
+                        2: { cellWidth: 48, halign: 'left' },
+                        [activeReasonColumns.length + 3]: { fontStyle: 'bold' }
+                    },
+                    alternateRowStyles: { fillColor: [248, 250, 252] },
+                    margin: { left: 14, right: 14, bottom: 12 }
+                });
+            });
+
+            const pageCount = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= pageCount; i++) {
+                doc.setPage(i);
+                doc.setFontSize(7.5);
+                doc.setTextColor(148, 163, 184);
+                doc.text(`Leave Days by Reason | Page ${i} of ${pageCount} | Generated by StudentAdmin`, 148.5, 203, { align: 'center' });
+            }
+
+            const cleanSessionName = selectedYearName.replace(/[^a-zA-Z0-9]/g, '_');
+            doc.save(`Leave_Days_By_Reason_${cleanSessionName}_${new Date().toISOString().split('T')[0]}.pdf`);
+        } catch (err) {
+            console.error('Error exporting leave-days PDF:', err);
+            alert('Failed to export Leave Days by Reason PDF. Please try again.');
+        } finally {
+            setExportingLeaveDaysPdf(false);
+        }
+    };
+
+    // ----------------------------------------------------
     // MEDICAL LEAVE PDF (per student, current academic year)
     // ----------------------------------------------------
     const MEDICAL_LIMIT = 7;
@@ -1183,6 +1378,13 @@ export default function ControlsPage() {
                                     onClick: handleExportPDF,
                                     busy: exportingPdf,
                                     disabled: exportingPdf || leaves.length === 0
+                                },
+                                {
+                                    title: 'Leave days by reason',
+                                    desc: `Class-wise student leave days for Medical, Marriage, OGEA, Official, External Edu and Custom reasons in ${selectedYearName}.`,
+                                    onClick: handleExportLeaveDaysPDF,
+                                    busy: exportingLeaveDaysPdf,
+                                    disabled: exportingLeaveDaysPdf || leaves.length === 0
                                 },
                                 {
                                     title: 'Medical leave per student',
