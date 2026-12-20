@@ -667,7 +667,7 @@ export default function ControlsPage() {
     // ----------------------------------------------------
     // LEAVE DAYS BY REASON PDF (leave records only)
     // ----------------------------------------------------
-    const LEAVE_DAY_REASON_COLUMNS = ['Medical', 'Marriage', 'OGEA', 'Official', 'External Edu', 'Custom'];
+    const LEAVE_DAY_REASON_COLUMNS = ['Medical Leave', 'Official Leave', 'Casual Leave'];
 
     const getLeaveReasonCategory = (reason) => {
         const normalized = String(reason || '').trim().toLowerCase();
@@ -675,12 +675,14 @@ export default function ControlsPage() {
             normalized.includes('medical') ||
             normalized.includes('room') ||
             normalized.includes('hospital')
-        ) return 'Medical';
-        if (normalized.includes('marriage')) return 'Marriage';
-        if (normalized.includes('ogea')) return 'OGEA';
-        if (normalized.includes('official')) return 'Official';
-        if (normalized.includes('external edu') || normalized.includes('external education')) return 'External Edu';
-        return 'Custom';
+        ) return 'Medical Leave';
+        if (
+            normalized.includes('ogea') ||
+            normalized.includes('official') ||
+            normalized.includes('external edu') ||
+            normalized.includes('external education')
+        ) return 'Official Leave';
+        return 'Casual Leave';
     };
 
     const getLeaveDurationHours = (leave) => {
@@ -697,7 +699,7 @@ export default function ControlsPage() {
 
         if (!end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
 
-        let excludedMilliseconds = 0;
+        const exclusionIntervals = [];
         const dayCursor = new Date(start);
         dayCursor.setDate(dayCursor.getDate() - 1);
         dayCursor.setHours(0, 0, 0, 0);
@@ -712,25 +714,70 @@ export default function ControlsPage() {
                 breakEnd.setDate(breakEnd.getDate() + 1);
                 breakEnd.setHours(18, 30, 0, 0);
 
-                const overlapStart = Math.max(start.getTime(), breakStart.getTime());
-                const overlapEnd = Math.min(end.getTime(), breakEnd.getTime());
-                if (overlapEnd > overlapStart) excludedMilliseconds += overlapEnd - overlapStart;
+                exclusionIntervals.push([breakStart.getTime(), breakEnd.getTime()]);
             }
             dayCursor.setDate(dayCursor.getDate() + 1);
         }
+
+        // Official leave periods for 2026. These are merged with the weekly
+        // break below so the same hours are never deducted more than once.
+        [
+            ['2026-09-29T15:20:00', '2026-10-03T18:00:00'],
+            ['2026-10-20T15:20:00', '2026-10-23T18:00:00'],
+            ['2026-12-03T15:20:00', '2026-12-06T18:00:00']
+        ].forEach(([officialStart, officialEnd]) => {
+            exclusionIntervals.push([
+                new Date(officialStart).getTime(),
+                new Date(officialEnd).getTime()
+            ]);
+        });
+
+        const overlappingIntervals = exclusionIntervals
+            .map(([intervalStart, intervalEnd]) => [
+                Math.max(start.getTime(), intervalStart),
+                Math.min(end.getTime(), intervalEnd)
+            ])
+            .filter(([intervalStart, intervalEnd]) => intervalEnd > intervalStart)
+            .sort((a, b) => a[0] - b[0]);
+
+        const mergedIntervals = [];
+        overlappingIntervals.forEach(([intervalStart, intervalEnd]) => {
+            const previous = mergedIntervals[mergedIntervals.length - 1];
+            if (!previous || intervalStart > previous[1]) {
+                mergedIntervals.push([intervalStart, intervalEnd]);
+            } else {
+                previous[1] = Math.max(previous[1], intervalEnd);
+            }
+        });
+        const excludedMilliseconds = mergedIntervals.reduce(
+            (sum, [intervalStart, intervalEnd]) => sum + (intervalEnd - intervalStart),
+            0
+        );
 
         const countedMilliseconds = (end.getTime() - start.getTime()) - excludedMilliseconds;
         return Math.max(0, countedMilliseconds / (1000 * 60 * 60));
     };
 
-    const formatLeaveDays = (hours) => {
+    const getRoundedLeaveDays = (hours) => {
         const days = (Number(hours) || 0) / 24;
-        const roundedHalfDays = Math.round((days + Number.EPSILON) * 2) / 2;
+        return Math.round((days + Number.EPSILON) * 2) / 2;
+    };
+
+    const formatLeaveDays = (hours) => {
+        const roundedHalfDays = getRoundedLeaveDays(hours);
         const wholeDays = Math.floor(roundedHalfDays);
         const hasHalfDay = roundedHalfDays - wholeDays === 0.5;
 
         if (!hasHalfDay) return String(wholeDays);
         return wholeDays > 0 ? `${wholeDays} 1/2` : '1/2';
+    };
+
+    const getLeaveLimitForClass = (classNum) => {
+        const numericClass = Number(classNum);
+        if (numericClass >= 1 && numericClass <= 5) return 6;
+        if (numericClass === 6 || numericClass === 7) return 7;
+        if (numericClass >= 8 && numericClass <= 10) return 8;
+        return null;
     };
 
     const handleExportLeaveDaysPDF = () => {
@@ -782,11 +829,23 @@ export default function ControlsPage() {
                 return;
             }
 
-            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
             const generatedOn = `${new Date().toLocaleDateString('en-GB')} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
-            classKeys.forEach((cls, classIndex) => {
-                if (classIndex > 0) doc.addPage();
+            doc.setFillColor(10, 132, 198);
+            doc.rect(0, 0, 210, 24, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.setTextColor(255, 255, 255);
+            doc.text('LEAVE DAYS REPORT', 10, 10);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.setTextColor(225, 240, 255);
+            doc.text(`Academic Session: ${selectedYearName}   |   Generated On: ${generatedOn}`, 10, 17);
+
+            let currentY = 29;
+
+            classKeys.forEach((cls) => {
                 const classStudents = byClass[cls];
                 const totals = Object.fromEntries(LEAVE_DAY_REASON_COLUMNS.map(reason => [reason, 0]));
                 classStudents.forEach((studentRow) => {
@@ -794,6 +853,7 @@ export default function ControlsPage() {
                 });
                 const activeReasonColumns = LEAVE_DAY_REASON_COLUMNS.filter(reason => totals[reason] > 0);
                 const classTotalHours = classStudents.reduce((sum, studentRow) => sum + studentRow.totalHours, 0);
+                const leaveLimit = getLeaveLimitForClass(cls);
 
                 const rows = classStudents.map((studentRow, index) => {
                     return [
@@ -805,19 +865,18 @@ export default function ControlsPage() {
                     ];
                 });
 
-                doc.setFillColor(10, 132, 198);
-                doc.rect(0, 0, 297, 26, 'F');
+                if (currentY > 266) {
+                    doc.addPage();
+                    currentY = 10;
+                }
+
                 doc.setFont('helvetica', 'bold');
-                doc.setFontSize(15);
-                doc.setTextColor(255, 255, 255);
-                doc.text(`LEAVE DAYS BY REASON - CLASS ${cls}`, 14, 12);
-                doc.setFont('helvetica', 'normal');
                 doc.setFontSize(9);
-                doc.setTextColor(225, 240, 255);
-                doc.text(`Academic Session: ${selectedYearName}   |   Generated On: ${generatedOn}`, 14, 19);
+                doc.setTextColor(30, 41, 59);
+                doc.text(`Class ${cls}${leaveLimit ? `  |  Maximum allowed: ${leaveLimit} days` : ''}`, 10, currentY);
 
                 autoTable(doc, {
-                    startY: 31,
+                    startY: currentY + 2,
                     head: [['#', 'AD No', 'Student Name', ...activeReasonColumns, 'Total Days']],
                     body: rows,
                     foot: [[
@@ -826,18 +885,35 @@ export default function ControlsPage() {
                         formatLeaveDays(classTotalHours)
                     ]],
                     theme: 'grid',
-                    headStyles: { fillColor: [10, 132, 198], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5, halign: 'center' },
-                    bodyStyles: { fontSize: 7.5, textColor: [51, 65, 85], halign: 'right' },
-                    footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 7.5, halign: 'right' },
+                    headStyles: { fillColor: [10, 132, 198], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.5, halign: 'center', cellPadding: 1.2 },
+                    bodyStyles: { fontSize: 6.5, textColor: [51, 65, 85], halign: 'center', cellPadding: 1.1 },
+                    footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 6.5, halign: 'center', cellPadding: 1.2 },
                     columnStyles: {
-                        0: { cellWidth: 9, halign: 'center' },
-                        1: { cellWidth: 18, halign: 'center' },
-                        2: { cellWidth: 48, halign: 'left' },
+                        0: { cellWidth: 8 },
+                        1: { cellWidth: 17 },
+                        2: { cellWidth: 'auto', halign: 'left' },
                         [activeReasonColumns.length + 3]: { fontStyle: 'bold' }
                     },
                     alternateRowStyles: { fillColor: [248, 250, 252] },
-                    margin: { left: 14, right: 14, bottom: 12 }
+                    margin: { left: 10, right: 10, bottom: 12 },
+                    rowPageBreak: 'avoid',
+                    didParseCell: (data) => {
+                        const totalColumnIndex = activeReasonColumns.length + 3;
+                        const studentRow = classStudents[data.row.index];
+                        if (
+                            data.section === 'body' &&
+                            data.column.index === totalColumnIndex &&
+                            leaveLimit !== null &&
+                            studentRow &&
+                            getRoundedLeaveDays(studentRow.totalHours) > leaveLimit
+                        ) {
+                            data.cell.styles.textColor = [220, 38, 38];
+                            data.cell.styles.fontStyle = 'bold';
+                        }
+                    }
                 });
+
+                currentY = doc.lastAutoTable.finalY + 6;
             });
 
             const pageCount = doc.internal.getNumberOfPages();
@@ -845,7 +921,7 @@ export default function ControlsPage() {
                 doc.setPage(i);
                 doc.setFontSize(7.5);
                 doc.setTextColor(148, 163, 184);
-                doc.text(`Leave Days by Reason | Page ${i} of ${pageCount} | Generated by StudentAdmin`, 148.5, 203, { align: 'center' });
+                doc.text(`Leave Days Report | Page ${i} of ${pageCount} | Generated by StudentAdmin`, 105, 291, { align: 'center' });
             }
 
             const cleanSessionName = selectedYearName.replace(/[^a-zA-Z0-9]/g, '_');
@@ -1380,8 +1456,8 @@ export default function ControlsPage() {
                                     disabled: exportingPdf || leaves.length === 0
                                 },
                                 {
-                                    title: 'Leave days by reason',
-                                    desc: `Class-wise student leave days for Medical, Marriage, OGEA, Official, External Edu and Custom reasons in ${selectedYearName}.`,
+                                    title: 'Leave days report',
+                                    desc: `Class-wise Medical, Official and Casual leave days with class-specific limits for ${selectedYearName}.`,
                                     onClick: handleExportLeaveDaysPDF,
                                     busy: exportingLeaveDaysPdf,
                                     disabled: exportingLeaveDaysPdf || leaves.length === 0
